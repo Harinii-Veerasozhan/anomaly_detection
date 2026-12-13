@@ -1,0 +1,20 @@
+{
+  "name": "Anomaly Detection",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "20"
+    },
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "hostRequirements": {
+    "cpus": 4
+  },
+  "forwardPorts": [3000, 8000, 8080, 5050],
+  "portsAttributes": {
+    "3000": { "label": "React dashboard", "onAutoForward": "notify" },
+    "8000": { "label": "FastAPI backend", "onAutoForward": "notify" },
+    "8080": { "label": "Kafka UI", "onAutoForward": "notify" },
+    "5050": { "label": "pgAdmin", "onAutoForward": "notify" }
+  }
+}
