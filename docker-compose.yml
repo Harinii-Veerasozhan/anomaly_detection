@@ -41,6 +41,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-anomaly}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-anomaly} -d ${POSTGRES_DB:-anomaly_detection}"]
       interval: 10s
@@ -66,21 +67,16 @@ services:
       retries: 12
       start_period: 30s
 
-  pgadmin:
-    image: dpage/pgadmin4:8
-    container_name: anomaly-pgadmin
+  adminer:
+    image: adminer:4
+    container_name: anomaly-adminer
     ports:
-      - "5050:80"
-    environment:
-      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@example.com}
-      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-admin}
-    volumes:
-      - pgadmin_data:/var/lib/pgadmin
+      - "8081:8080"
     depends_on:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://localhost/misc/ping || exit 1"]
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8080 || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -89,4 +85,3 @@ services:
 volumes:
   kafka_data:
   postgres_data:
-  pgadmin_data:

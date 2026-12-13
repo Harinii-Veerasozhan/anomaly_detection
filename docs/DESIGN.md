@@ -144,7 +144,7 @@ Backend API docs | http://localhost:8000/docs | Every endpoint, with a "Try it o
 
 Kafka messages | http://localhost:8080 (Kafka UI container) | Topics, live records from each agent, consumer lag
 
-Database tables | http://localhost:5050 (pgAdmin container) | users, hosts, anomalies, alerts and every other table
+Database tables | http://localhost:8081 (Adminer container; log in with System PostgreSQL, Server postgres) | users, hosts, anomalies, alerts and every other table
 
 Service logs | Terminal: `docker compose logs -f detector notifier backend` | Each record checked, alerts raised, messages sent, errors
 
@@ -154,7 +154,7 @@ Notifications | Your phone | SMS for HIGH alerts
 
 Offline results | `offline/results/` | Confusion matrices, F1 scores, elbow plot (PNG files)
 
-For the viva, keep four windows open: the dashboard, Kafka UI, pgAdmin and the detector log. Then examiners can follow one anomaly from the agent through Kafka and the database to the screen and the phone.
+For the viva, keep four windows open: the dashboard, Kafka UI, Adminer and the detector log. Then examiners can follow one anomaly from the agent through Kafka and the database to the screen and the phone.
 
 ## 4. Monitoring agent: watching real systems
 
@@ -323,7 +323,7 @@ metrics | id, host_id, ts, cpu, mem, disk, net_in, net_out, failed_logins, resp_
 
 anomalies | id, host_id, ts, log_type, severity, ml_flag, rule_flag, predicted, top_feature, z_score, explanation, raw_json
 
-alerts | id, anomaly_id, status (open, acknowledged, resolved), ack_by, ack_at, repeat_count
+alerts | id, anomaly_id, status (open, acknowledged, resolved), ack_by, ack_at, resolved_by, resolved_at, repeat_count
 
 notifications_log | id, alert_id, user_id, channel, sent_at, success, error
 
@@ -349,7 +349,7 @@ Machine learning | scikit-learn, NumPy, Pandas, Joblib, Drain3, Matplotlib, stat
 
 Database | PostgreSQL, psycopg2-binary
 
-Dashboard and login | React (Vite), Tailwind CSS, Recharts; FastAPI, Uvicorn, SQLAlchemy, python-jose (JWT), bcrypt; Kafka UI and pgAdmin for monitoring
+Dashboard and login | React (Vite), Tailwind CSS, Recharts; FastAPI, Uvicorn, SQLAlchemy, python-jose (JWT), bcrypt; Kafka UI and Adminer for monitoring
 
 Notifications | Twilio SDK (SMS); dashboard alerts use FastAPI WebSocket and react-hot-toast
 
@@ -397,7 +397,7 @@ A 2-core Codespace was too slow and Kafka took about 100 seconds to start, so 4 
 
 **Build order** (each step works on its own before the next starts)
 
-1. Keep the existing pipeline running: producers → Kafka → detector → PostgreSQL. Add Kafka UI and pgAdmin to Docker Compose.
+1. Keep the existing pipeline running: producers → Kafka → detector → PostgreSQL. Add Kafka UI and Adminer to Docker Compose.
 2. Build the FastAPI backend (login, hosts, anomalies, alerts, WebSocket) and the React frontend pages. The existing Streamlit code can stay as an internal debug view until React is ready.
 3. Write `agent.py` with psutil metrics; test it on your own laptop.
 4. Add log reading to the agent: auth.log or journalctl on Linux, Event Log 4625 on Windows.
@@ -458,17 +458,17 @@ git push
 
 ```
 Read docs/DESIGN.md. Set up the infrastructure only.
-1. Create .devcontainer/devcontainer.json: Python 3.12, Node 20, the docker-in-docker feature, hostRequirements cpus 4, and forwardPorts 3000, 8000, 8080, 5050.
-2. Create docker-compose.yml with: Kafka in KRaft mode (single node, no Zookeeper, heap limited to 512 MB), PostgreSQL 16 with a named volume, Kafka UI on port 8080, and pgAdmin on port 5050. Add healthchecks.
+1. Create .devcontainer/devcontainer.json: Python 3.12, Node 20, the docker-in-docker feature, hostRequirements cpus 4, and forwardPorts 3000, 8000, 8080, 8081, 5432.
+2. Create docker-compose.yml with: Kafka in KRaft mode (single node, no Zookeeper, heap limited to 512 MB), PostgreSQL 16 with a named volume, Kafka UI on port 8080, and Adminer on port 8081. Add healthchecks.
 3. Create .env.example with every setting (database URL, Kafka address, JWT secret, SMS_MODE=simulated, Twilio keys left empty). Add .env to .gitignore.
 4. Create the empty folder structure from section 3a of the design.
-Then run docker compose up -d and show me that Kafka UI and pgAdmin open. Do not write application code yet.
+Then run docker compose up -d and show me that Kafka UI and Adminer open. Do not write application code yet.
 ```
 
 **Phase 2: Database**
 
 ```
-Read docs/DESIGN.md section 10. Create db/schema.sql with every table listed, with primary keys, foreign keys, indexes on host_id and ts, and a NOTIFY trigger on the alerts table that sends the new alert id on channel 'new_alert'. Make PostgreSQL run schema.sql automatically on first start through docker-compose. Create db/create_admin.py that asks for name, email, phone and password and inserts an approved Admin with a bcrypt hash. Run it and show me the tables in pgAdmin.
+Read docs/DESIGN.md section 10. Create db/schema.sql with every table listed, with primary keys, foreign keys, indexes on host_id and ts, and a NOTIFY trigger on the alerts table that sends the new alert id on channel 'new_alert'. Make PostgreSQL run schema.sql automatically on first start through docker-compose. Create db/create_admin.py that asks for name, email, phone and password and inserts an approved Admin with a bcrypt hash. Run it and show me the tables in Adminer.
 ```
 
 **Phase 3: Simulator**
@@ -498,7 +498,7 @@ Read docs/DESIGN.md sections 5 and 6. In detector/, build a Kafka consumer servi
 - Runs the early-warning forecaster (linear trend over the last 10 minutes, warn if a threshold will be crossed within 15 minutes).
 - Assigns HIGH, MEDIUM or LOW exactly as in section 6, and writes the explanation (top feature and z-score).
 - Inserts into anomalies and alerts, groups repeats within 10 minutes, and writes simulated remediation_actions or blocked_entities for HIGH.
-Put each part in its own file (rules.py, forecaster.py, severity.py). Add it to docker-compose. Run the simulator with --inject cpu and show me the alert rows in pgAdmin.
+Put each part in its own file (rules.py, forecaster.py, severity.py). Add it to docker-compose. Run the simulator with --inject cpu and show me the alert rows in Adminer.
 ```
 
 **Phase 6: SMS notifier**
