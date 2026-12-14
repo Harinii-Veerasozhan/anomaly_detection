@@ -8,21 +8,15 @@ This project installs a small monitoring agent on any Linux or Windows machine. 
 
 **What changed from the earlier draft**
 
-Area | Earlier draft | Final design
-
-Data source | Synthetic producers only | Real monitoring agent on each host, synthetic producer kept for demos
-
-Prediction | Detects anomalies after they happen | Adds an early-warning forecast (e.g. "disk full in about 40 min")
-
-Severity | LOW was listed but never produced | LOW now means an early warning or a weak ML-only signal
-
-Alerts | Console and Slack | Dashboard alert for every anomaly, SMS for HIGH only, with a cooldown so the admin is not spammed
-
-Access | Open dashboard | Login with roles (Admin, Viewer); each user stores their alert contacts
-
-Hosts | One simulated server | Many machines, each registered with a host ID and API key
-
-Alert handling | None | Acknowledge and resolve alerts from the dashboard
+| Area | Earlier draft | Final design |
+| --- | --- | --- |
+| Data source | Synthetic producers only | Real monitoring agent on each host and real dashboard logins. No synthetic data; demo anomalies are created for real (CPU load, failed logins, disk fill) |
+| Prediction | Detects anomalies after they happen | Adds an early-warning forecast (e.g. "disk full in about 40 min") |
+| Severity | LOW was listed but never produced | LOW now means an early warning or a weak ML-only signal |
+| Alerts | Console and Slack | Dashboard alert for every anomaly, SMS for HIGH only, with a cooldown so the admin is not spammed |
+| Access | Open dashboard | Login with roles (Admin, Viewer); each user stores their alert contacts |
+| Hosts | One simulated server | Many machines, each registered with a host ID and API key |
+| Alert handling | None | Acknowledge and resolve alerts from the dashboard |
 
 ## 2. Objectives
 
@@ -40,7 +34,7 @@ Alert handling | None | Acknowledge and resolve alerts from the dashboard
 Data moves in one direction: agent → Kafka → detector → PostgreSQL → dashboard and notifiers.
 
 1. **Agent (on each monitored machine):** collects metrics every 5 seconds and new log lines as they appear, tags them with `host_id`, and sends them over HTTPS to the backend's /ingest endpoint, which publishes them to Kafka. This works from any network, including into a Codespace.
-2. **Kafka:** topics `system-logs`, `auth-logs` and `raw-logs`. The synthetic producer publishes to the same topics for demos.
+2. **Kafka:** topics `system-logs` and `auth-logs`. Only real data is published: agent readings (sent over HTTPS to the backend's `/api/ingest`) and real dashboard login attempts.
 3. **Detector service:** consumes all topics, runs Isolation Forest, rules and the early-warning forecaster, then assigns severity and an explanation.
 4. **PostgreSQL:** stores anomalies, alerts, hosts, users and remediation records.
 5. **Notifier service:** picks up new alerts, applies cooldown, and sends an SMS for HIGH alerts to each admin who has SMS switched on.
@@ -48,39 +42,28 @@ Data moves in one direction: agent → Kafka → detector → PostgreSQL → das
 7. **React dashboard and FastAPI backend:** login page, live view, pop-up alerts, host management.
 8. **Offline pipeline:** preprocessing, SCLAD, evaluation scripts. Not part of the live loop.
 
-Layer | Components
-
-Data sources | Monitoring agent (real), synthetic producers (demo), HDFS and Linux datasets (offline)
-
-Ingestion | Apache Kafka (KRaft mode or with Zookeeper)
-
-Processing | Isolation Forest (system), Isolation Forest (auth), rule engine, trend forecaster, severity logic, explainability
-
-Response | Dashboard alerts (WebSocket) and SMS notifier, simulated remediation
-
-Storage | PostgreSQL
-
-Presentation | React frontend with login, FastAPI backend
-
-Offline | Preprocessing, SCLAD, evaluation, pytest
+| Layer | Components |
+| --- | --- |
+| Data sources | Monitoring agent (real), dashboard login attempts (real), HDFS and Linux datasets (offline) |
+| Ingestion | Apache Kafka (KRaft mode or with Zookeeper) |
+| Processing | Isolation Forest (system), Isolation Forest (auth), rule engine, trend forecaster, severity logic, explainability |
+| Response | Dashboard alerts (WebSocket) and SMS notifier, simulated remediation |
+| Storage | PostgreSQL |
+| Presentation | React frontend with login, FastAPI backend |
+| Offline | Preprocessing, SCLAD, evaluation, pytest |
 
 ## 3a. Frontend, backend and database
 
 The app is split into three parts: a React frontend, a FastAPI backend in Python, and a PostgreSQL database. The ML code is in Python too, so the backend and the detector share models and code.
 
-Part | Technology | Job | Port
-
-Frontend | React (Vite), Tailwind CSS, Recharts, React Router, Axios | Login and sign-up pages, dashboard, charts, alert pop-ups, settings | 3000
-
-Backend API | FastAPI, Uvicorn, SQLAlchemy, JWT login (python-jose), bcrypt | REST API for the frontend, WebSocket that pushes new alerts live, user and role checks | 8000
-
-Detector service | Python, confluent-kafka, scikit-learn | Reads Kafka, runs Isolation Forest, rules and forecaster, writes anomalies | none
-
-Notifier service | Python, Twilio SDK | Sends SMS for HIGH alerts, with cooldown and daily limit | none
-
-Database | PostgreSQL 16 | Stores everything (tables in section 10) | 5432
-
-Message broker | Apache Kafka | Carries logs from agents to the detector | 9092
+| Part | Technology | Job | Port |
+| --- | --- | --- | --- |
+| Frontend | React (Vite), Tailwind CSS, Recharts, React Router, Axios | Login and sign-up pages, dashboard, charts, alert pop-ups, settings | 3000 |
+| Backend API | FastAPI, Uvicorn, psycopg2, PyJWT, bcrypt, confluent-kafka | REST API for the frontend, WebSocket that pushes new alerts live, user and role checks | 8000 |
+| Detector service | Python, confluent-kafka, scikit-learn | Reads Kafka, runs Isolation Forest, rules and forecaster, writes anomalies | none |
+| Notifier service | Python, Twilio SDK | Sends SMS for HIGH alerts, with cooldown and daily limit | none |
+| Database | PostgreSQL 16 | Stores everything (tables in section 10) | 5432 |
+| Message broker | Apache Kafka | Carries logs from agents to the detector | 9092 |
 
 **How a live alert reaches the screen**
 
@@ -92,67 +75,50 @@ Message broker | Apache Kafka | Carries logs from agents to the detector | 9092
 
 **Main API endpoints**
 
-Method and path | Purpose | Who
-
-POST /auth/signup, POST /auth/login, GET /auth/me | Sign up, log in (returns JWT), current user | Everyone
-
-GET /hosts, POST /hosts | List machines; register a machine and get its API key | All; Admin
-
-GET /metrics/{host_id}?minutes=30 | Recent metrics for live graphs | All
-
-GET /anomalies?severity=&host=&from= | Anomaly list with filters | All
-
-GET /alerts?status=open, POST /alerts/{id}/ack, POST /alerts/{id}/resolve | Alerts and actions | All; Admin
-
-GET /predictions | Early warnings | All
-
-GET /remediation, GET /blocked | Simulated actions | Admin
-
-GET/PUT /settings/thresholds | Rule thresholds | Admin
-
-GET /users?pending=true, POST /users/{id}/approve | Approve new users | Admin
-
-GET/PUT /users/me/notifications | My alert channels | Each user
-
-WS /ws/alerts | Live alert push | Logged-in users
+| Method and path | Purpose | Who |
+| --- | --- | --- |
+| POST /auth/signup, POST /auth/login, GET /auth/me | Sign up, log in (returns JWT), current user | Everyone |
+| GET /hosts, POST /hosts | List machines; register a machine and get its API key | All; Admin |
+| GET /metrics/{host\_id}?minutes=30 | Recent metrics for live graphs | All |
+| GET /anomalies?severity=&host=&from= | Anomaly list with filters | All |
+| GET /alerts?status=open, POST /alerts/{id}/ack, POST /alerts/{id}/resolve | Alerts and actions | All; Admin |
+| GET /predictions | Early warnings | All |
+| GET /remediation, GET /blocked | Simulated actions | Admin |
+| GET/PUT /settings/thresholds | Rule thresholds | Admin |
+| GET /users?pending=true, POST /users/{id}/approve | Approve new users | Admin |
+| GET/PUT /users/me/notifications | My alert channels | Each user |
+| WS /ws/alerts | Live alert push | Logged-in users |
 
 **Project folder layout**
 
 ```
-anomaly-detection/
-  agent/            agent.py, agent-requirements.txt
-  backend/          FastAPI app: routers/, models/, auth.py, ws.py
-  detector/         consumer.py, models/, rules.py, forecaster.py, severity.py
-  notifier/         notifier.py, sms.py (twilio or simulated)
-  frontend/         React app: src/pages, src/components, src/api
-  db/               schema.sql, seed.sql, create_admin.py
-  offline/          preprocessing, sclad.py, evaluate.py, datasets/
-  simulator/        producer.py, auth_producer.py (demo anomalies)
-  tests/
-  docker-compose.yml
+anomaly_detection/
+  agent/        agent.py (real metrics, logins, errors), README.md
+  backend/      api/ main.py, routers/ (auth, users, hosts + /ingest, data), live.py (WebSocket), create_admin.py
+  detector/     detector/ main.py, models.py, rules.py, forecaster.py, severity.py, grouping.py, explain.py, store.py
+  notifier/     notifier/ main.py, messages.py (twilio or simulated SMS)
+  frontend/     React app: src/pages, src/components, nginx.conf
+  db/           schema.sql
+  offline/      hdfs_preprocess.py, sclad.py, evaluate.py, linux_analysis.py, datasets/ (not in git)
+  scripts/      start.sh, cpu_load.py, memory_load.py, disk_fill.py, failed_logins.py
+  tests/        41 pytest tests
+  docker-compose.yml, .env.example, .devcontainer/
 ```
 
 ## 3b. Where to view everything while it is running
 
 After `docker compose up -d`, open these in a browser on the server machine. Use the server's IP instead of localhost from another computer.
 
-What you want to see | Where | Shows
-
-Main dashboard | http://localhost:3000 | Login, live alerts, hosts, graphs, early warnings, settings
-
-Backend API docs | http://localhost:8000/docs | Every endpoint, with a "Try it out" button (built into FastAPI)
-
-Kafka messages | http://localhost:8080 (Kafka UI container) | Topics, live records from each agent, consumer lag
-
-Database tables | http://localhost:8081 (Adminer container; log in with System PostgreSQL, Server postgres) | users, hosts, anomalies, alerts and every other table
-
-Service logs | Terminal: `docker compose logs -f detector notifier backend` | Each record checked, alerts raised, messages sent, errors
-
-Agent status | Terminal on the monitored machine | What it collects and sends every 5 seconds
-
-Notifications | Your phone | SMS for HIGH alerts
-
-Offline results | `offline/results/` | Confusion matrices, F1 scores, elbow plot (PNG files)
+| What you want to see | Where | Shows |
+| --- | --- | --- |
+| Main dashboard | http://localhost:3000 | Login, live alerts, hosts, graphs, early warnings, settings |
+| Backend API docs | http://localhost:8000/api/docs | Every endpoint, with a "Try it out" button (built into FastAPI) |
+| Kafka messages | http://localhost:8080 (Kafka UI container) | Topics, live records from each agent, consumer lag |
+| Database tables | http://localhost:8081 (Adminer container; log in with System PostgreSQL, Server postgres). Or the PostgreSQL extension in VS Code. | users, hosts, anomalies, alerts and every other table |
+| Service logs | Terminal: `docker compose logs -f detector notifier backend` | Each record checked, alerts raised, messages sent, errors |
+| Agent status | Terminal on the monitored machine | What it collects and sends every 5 seconds |
+| Notifications | Your phone | SMS for HIGH alerts |
+| Offline results | `offline/results/` | Confusion matrices, F1 scores, elbow plot (PNG files) |
 
 For the viva, keep four windows open: the dashboard, Kafka UI, Adminer and the detector log. Then examiners can follow one anomaly from the agent through Kafka and the database to the screen and the phone.
 
@@ -160,44 +126,36 @@ For the viva, keep four windows open: the dashboard, Kafka UI, Adminer and the d
 
 The agent is one Python script (`agent.py`) that runs on any machine you want to watch. It is what makes the project work "wherever it is installed".
 
-Data | Linux source | Windows source | Python library
-
-CPU, memory, disk, network | /proc via psutil | psutil | psutil
-
-Failed and successful logins | /var/log/auth.log or journalctl (sshd) | Security Event Log, event IDs 4625 (failed) and 4624 (success) | file tailing / pywin32
-
-Errors and warnings | /var/log/syslog or journalctl -p err | System and Application Event Logs | systemd-journal reader / pywin32
-
-Response time | HTTP check of a configured URL | Same | requests
-
-Top processes | psutil | psutil | psutil
+| Data | Linux source | Windows source | Python library |
+| --- | --- | --- | --- |
+| CPU, memory, disk, network | /proc via psutil | psutil | psutil |
+| Failed and successful logins | /var/log/auth.log or journalctl (sshd) | Security Event Log, event IDs 4625 (failed) and 4624 (success) | file tailing / pywin32 |
+| Errors and warnings | /var/log/syslog or journalctl -p err | System and Application Event Logs | systemd-journal reader / pywin32 |
+| Response time | HTTP check of a configured URL | Same | requests |
+| Top processes | psutil | psutil | psutil |
 
 **How it works**
 
-- Every 5 seconds it builds one `system-logs` record: cpu, mem, disk, net_in, net_out, failed_logins, resp_ms, error_count.
-- Each new login line becomes one `auth-logs` record: username, source_ip, success.
+- Every 5 seconds it builds one `system-logs` record: cpu, mem, disk, net\_in, net\_out, failed\_logins, resp\_ms, error\_count.
+- Each new login line becomes one `auth-logs` record: username, source\_ip, success.
 - It sends `host_id` and an API key with every record, so the detector knows which machine it came from.
 - If the server is unreachable, it buffers records in a local file and resends them later.
 - Install: `pip install -r agent-requirements.txt`, then `python agent.py --server https://<your-codespace>-8000.app.github.dev --host-id lab-pc-01 --api-key <key>`. Optionally run it as a systemd service (Linux) or a scheduled task (Windows).
 - Reading auth logs needs admin or root rights. Document this in the setup guide.
 
-**Per-host baseline.** Every machine is different. On first install, the agent runs a 30-minute learning phase. The detector trains that host's Isolation Forest on this data before it starts alerting. The synthetic producer is kept so you can inject anomalies on demand during the viva.
+**Per-host baseline.** Every machine is different. When a new host connects, the detector watches it for BASELINE\_MINUTES (default 10) and trains that host's Isolation Forest only on readings that break no rule. Rules and early warnings work from the first second. For the viva, real anomalies are created with the scripts in scripts/ (CPU load, memory load, slow disk fill, failed logins).
 
 ## 5. Detection and early warning
 
 Three live checks run on every record. A fourth model, SCLAD, runs offline only.
 
-Model | Type | What it checks | Runs
-
-Isolation Forest (system) | Unsupervised ML | cpu, mem, disk, failed_logins, resp_ms, error_count together | Live, one model per host
-
-Isolation Forest (auth) | Unsupervised ML | Failed attempts, distinct IPs, distinct usernames per rolling minute | Live
-
-Rule engine | Fixed thresholds | CPU > 90%, memory > 90%, disk > 90%, failed logins > 10/min, response > 2000 ms, errors > 20/min | Live
-
-Early-warning forecaster | Trend forecasting | Fits a line (or Holt's linear trend) to the last 10 minutes of each metric and estimates when it will cross its rule threshold | Live
-
-SCLAD | Statistical clustering | Drain3 templates → TF-IDF → K-Means (elbow) → flag entries beyond k = 3 standard deviations | Offline
+| Model | Type | What it checks | Runs |
+| --- | --- | --- | --- |
+| Isolation Forest (system) | Unsupervised ML | cpu, mem, disk, failed\_logins, resp\_ms, error\_count together | Live, one model per host |
+| Isolation Forest (auth) | Unsupervised ML | Failed attempts, distinct IPs, distinct usernames per rolling minute | Live |
+| Rule engine | Fixed thresholds | CPU > 90%, memory > 90%, disk > 90%, failed logins > 10/min, response > 2000 ms, errors > 20/min | Live |
+| Early-warning forecaster | Trend forecasting | Fits a line (or Holt's linear trend) to the last 10 minutes of each metric and estimates when it will cross its rule threshold | Live |
+| SCLAD | Statistical clustering | Drain3 templates → TF-IDF → K-Means (elbow) → flag entries beyond k = 3 standard deviations | Offline |
 
 **Early warning ("will an anomaly come?")**
 
@@ -206,7 +164,9 @@ SCLAD | Statistical clustering | Drain3 templates → TF-IDF → K-Means (elbow)
 - If the metric then actually crosses, the alert is upgraded to MEDIUM or HIGH.
 - This is honest short-term forecasting, not guaranteed prediction. Present it that way in the viva.
 
-**Explanation.** For every anomaly, the system reports the feature that deviates most from that host's training average, in standard deviations. Example: *failed_logins = 34, which is 8.1 standard deviations above normal.*
+**Explanation.** For every anomaly, the system reports the feature that deviates most from that host's training average, in standard deviations. Example: *failed\_logins = 34, which is 8.1 standard deviations above normal.*
+
+**ML flag rule.** A reading is flagged by the model when the Isolation Forest calls it an outlier and a feature is at least 3 standard deviations from that host's normal, or when a feature is at least 6 standard deviations away. The second condition is needed because Isolation Forest cannot score values far outside the range it saw while learning. Each feature has a minimum standard deviation so near-constant values (like disk usage) do not produce huge scores from tiny changes.
 
 **Why these models.** Isolation Forest and rules are fast, need no GPU and suit streaming. SCLAD comes from Horváth et al., "Anomaly Detection Algorithms for Real-Time Log Data Analysis at Scale," IEEE Access, 2025. The paper's other methods (LMLAD, LCCLAD, CAELAD) need a GPU, a vector database or LLM training, so they are left for future work.
 
@@ -214,15 +174,12 @@ SCLAD | Statistical clustering | Drain3 templates → TF-IDF → K-Means (elbow)
 
 The earlier rule produced only MEDIUM and HIGH. The final rule defines all three levels.
 
-Severity | When | Action
-
-HIGH | Isolation Forest and the rule engine both flag it | Red dashboard alert and SMS; simulated remediation
-
-MEDIUM | Only one of the two flags it | Orange dashboard alert only
-
-LOW | Early-warning forecast, or a weak ML-only score just past the cut-off | Shown on dashboard only
-
-Normal | Neither flags it | Stored as a metric, no alert
+| Severity | When | Action |
+| --- | --- | --- |
+| HIGH | Isolation Forest and the rule engine both flag it | Red dashboard alert and SMS; simulated remediation |
+| MEDIUM | Only one of the two flags it | Orange dashboard alert only |
+| LOW | Early-warning forecast, or a weak ML-only score just past the cut-off | Shown on dashboard only |
+| Normal | Neither flags it | Stored as a metric, no alert |
 
 **Cooldown and grouping.** The same host and the same anomaly type will not send another SMS for 10 minutes. Repeats are counted on the existing alert instead. Without this, one CPU spike would send hundreds of SMS messages.
 
@@ -230,13 +187,11 @@ Normal | Neither flags it | Stored as a metric, no alert
 
 Alerts use two channels: a dashboard alert for every anomaly, and an SMS for HIGH anomalies only. Telegram and Slack are not used.
 
-Severity | Dashboard alert | SMS
-
-HIGH | Red pop-up with a beep, red alert bar at the top, stays until acknowledged | Yes, to every admin who has SMS switched on
-
-MEDIUM | Orange pop-up and alert bar entry | No
-
-LOW (early warning) | Yellow entry on the Early Warnings page and the bell icon | No
+| Severity | Dashboard alert | SMS |
+| --- | --- | --- |
+| HIGH | Red pop-up with a beep, red alert bar at the top, stays until acknowledged | Yes, to every admin who has SMS switched on |
+| MEDIUM | Orange pop-up and alert bar entry | No |
+| LOW (early warning) | Yellow entry on the Early Warnings page and the bell icon | No |
 
 **Dashboard alert: how it works**
 
@@ -269,11 +224,10 @@ Yes, add a login page. The dashboard shows server names, IP addresses and userna
 
 **Sign-up collects:** full name, email, phone number (for SMS), password, and whether they want SMS alerts.
 
-Role | Can do
-
-Admin | Everything: register hosts, approve new users, change thresholds, acknowledge and resolve alerts, see remediation
-
-Viewer | See dashboard and alerts only
+| Role | Can do |
+| --- | --- |
+| Admin | Everything: register hosts, approve new users, change thresholds, acknowledge and resolve alerts, see remediation |
+| Viewer | See dashboard and alerts only |
 
 **Rules**
 
@@ -289,89 +243,59 @@ Viewer | See dashboard and alerts only
 
 The dashboard refreshes every 5 seconds. A red alert bar at the top of every page shows unacknowledged HIGH and MEDIUM alerts, and a toast pops up when a new one arrives.
 
-Page | Shows | Who
-
-Login / Sign-up | Login form, sign-up form, "pending approval" message | Everyone
-
-Overview | KPIs (hosts online, anomalies today, open HIGH alerts), severity chart, anomalies over time | All users
-
-Live Alerts | Alert table with host, time, severity, explanation; Acknowledge and Resolve buttons | All see, Admin acts
-
-Hosts | Each machine's status (online, offline, learning), last seen time, live CPU and memory graphs | All users
-
-Early Warnings | Predicted problems with estimated time to threshold | All users
-
-Auth Activity | Failed logins by user and IP, blocked entities | All users
-
-Remediation | Simulated restarts and blocks | Admin
-
-Settings | Thresholds, notification channels, user approval, register a host (generates its API key) | Admin
-
-My Profile | Phone number, SMS alerts on or off | Each user
+| Page | Shows | Who |
+| --- | --- | --- |
+| Login / Sign-up | Login form, sign-up form, "pending approval" message | Everyone |
+| Overview | KPIs (hosts online, anomalies today, open HIGH alerts), severity chart, anomalies over time | All users |
+| Live Alerts | Alert table with host, time, severity, explanation; Acknowledge and Resolve buttons | All see, Admin acts |
+| Hosts | Each machine's status (online, offline, learning), last seen time, live CPU and memory graphs | All users |
+| Early Warnings | Predicted problems with estimated time to threshold | All users |
+| Auth Activity | Failed logins by user and IP, blocked entities | All users |
+| Remediation | Simulated restarts and blocks | Admin |
+| Settings | Thresholds, notification channels, user approval, register a host (generates its API key) | Admin |
+| My Profile | Phone number, SMS alerts on or off | Each user |
 
 ## 10. Database schema (PostgreSQL)
 
-Table | Key columns
-
-users | id, name, email, phone, password_hash, role, approved, created_at
-
-notification_prefs | user_id, sms_enabled, min_severity (default HIGH), daily_limit
-
-hosts | id, host_id, hostname, os, api_key_hash, status, last_seen, baseline_ready
-
-metrics | id, host_id, ts, cpu, mem, disk, net_in, net_out, failed_logins, resp_ms, error_count (keep 7 days)
-
-anomalies | id, host_id, ts, log_type, severity, ml_flag, rule_flag, predicted, top_feature, z_score, explanation, raw_json
-
-alerts | id, anomaly_id, status (open, acknowledged, resolved), ack_by, ack_at, resolved_by, resolved_at, repeat_count
-
-notifications_log | id, alert_id, user_id, channel, sent_at, success, error
-
-remediation_actions | id, anomaly_id, host_id, action, ts (simulated)
-
-blocked_entities | id, anomaly_id, entity_type (ip, user), value, ts (simulated)
-
-audit_log | id, user_id, action, ts, details
+| Table | Key columns |
+| --- | --- |
+| users | id, name, email, phone, password\_hash, role, approved, created\_at |
+| notification\_prefs | user\_id, sms\_enabled, min\_severity (default HIGH), daily\_limit |
+| hosts | id, host\_id, hostname, os, api\_key\_hash, status, last\_seen, baseline\_ready |
+| metrics | id, host\_id, ts, cpu, mem, disk, net\_in, net\_out, failed\_logins, resp\_ms, error\_count (keep 7 days) |
+| anomalies | id, host\_id, ts, log\_type, severity, ml\_flag, rule\_flag, predicted, top\_feature, z\_score, explanation, raw\_json |
+| alerts | id, anomaly\_id, status (open, acknowledged, resolved), ack\_by, ack\_at, repeat\_count |
+| notifications\_log | id, alert\_id, user\_id, channel, sent\_at, success, error |
+| remediation\_actions | id, anomaly\_id, host\_id, action, ts (simulated) |
+| blocked\_entities | id, anomaly\_id, entity\_type (ip, user), value, ts (simulated) |
+| audit\_log | id, user\_id, action, ts, details |
 
 ## 11. Software and hardware requirements
 
 **Software**
 
-Category | Software
-
-Language | Python 3.12
-
-Streaming | Apache Kafka, confluent-kafka
-
-Agent | psutil, requests, pywin32 (Windows only), systemd journal reader (Linux, optional)
-
-Machine learning | scikit-learn, NumPy, Pandas, Joblib, Drain3, Matplotlib, statsmodels (Holt's trend, optional)
-
-Database | PostgreSQL, psycopg2-binary
-
-Dashboard and login | React (Vite), Tailwind CSS, Recharts; FastAPI, Uvicorn, SQLAlchemy, python-jose (JWT), bcrypt; Kafka UI and Adminer for monitoring
-
-Notifications | Twilio SDK (SMS); dashboard alerts use FastAPI WebSocket and react-hot-toast
-
-Containers | Docker and Docker Compose for Kafka, PostgreSQL, detector, notifier and dashboard. The agent runs directly on each monitored machine.
-
-Testing | pytest, smoke-test script
-
-Development | Git, GitHub, VS Code or GitHub Codespaces
+| Category | Software |
+| --- | --- |
+| Language | Python 3.12 |
+| Streaming | Apache Kafka, confluent-kafka |
+| Agent | psutil, requests, pywin32 (Windows only), systemd journal reader (Linux, optional) |
+| Machine learning | scikit-learn, NumPy, Pandas, Joblib, Drain3, Matplotlib, statsmodels (Holt's trend, optional) |
+| Database | PostgreSQL, psycopg2-binary |
+| Dashboard and login | React (Vite), Tailwind CSS, Recharts; FastAPI, Uvicorn, psycopg2, PyJWT, bcrypt; Kafka UI and Adminer for monitoring (pgAdmin dropped: blank page behind the Codespaces proxy) |
+| Notifications | Twilio SDK (SMS); dashboard alerts use FastAPI WebSocket and react-hot-toast |
+| Containers | Docker and Docker Compose for Kafka, PostgreSQL, detector, notifier and dashboard. The agent runs directly on each monitored machine. |
+| Testing | pytest, smoke-test script |
+| Development | Git, GitHub, VS Code or GitHub Codespaces |
 
 **Hardware**
 
-Item | Server (runs the stack) minimum | Server recommended | Monitored machine (agent only)
-
-Processor | 2 cores | 4 cores | Any
-
-RAM | 8 GB | 16 GB | 50 to 100 MB free
-
-Storage | 10 GB free on SSD | 20 GB free on SSD | Under 100 MB
-
-GPU | Not required | Not required | Not required
-
-Network | Same LAN or internet access to the server | Stable broadband | Must reach the Kafka port
+| Item | Server (runs the stack) minimum | Server recommended | Monitored machine (agent only) |
+| --- | --- | --- | --- |
+| Processor | 2 cores | 4 cores | Any |
+| RAM | 8 GB | 16 GB | 50 to 100 MB free |
+| Storage | 10 GB free on SSD | 20 GB free on SSD | Under 100 MB |
+| GPU | Not required | Not required | Not required |
+| Network | Same LAN or internet access to the server | Stable broadband | Must reach the Kafka port |
 
 A 2-core Codespace was too slow and Kafka took about 100 seconds to start, so 4 cores are recommended for the server.
 
@@ -381,13 +305,13 @@ A 2-core Codespace was too slow and Kafka took about 100 seconds to start, so 4 
 
 **Evaluation plan**
 
-- Offline: HDFS_v1 from LogHub with `anomaly_label.csv` for SCLAD and Isolation Forest. This file still needs to be added.
+- Offline: HDFS\_v1 from LogHub with `anomaly_label.csv` for SCLAD and Isolation Forest. This file still needs to be added.
 - Offline: Linux auth logs from LogHub for the auth detector.
-- Live: inject known anomalies with the synthetic producer and on a real test machine (a CPU stress script, repeated wrong SSH passwords, filling a test disk). Count how many were caught and how early the forecaster warned.
+- Live: create real anomalies on a monitored machine with scripts/cpu\_load.py, memory\_load.py, disk\_fill.py and failed\_logins.py (or wrong SSH passwords). Count how many were caught and how early the forecaster warned.
 
 **Limitations**
 
-- Results on the synthetic set show the pipeline works. They are not real-world accuracy; SCLAD's perfect score there should not be presented as such.
+- Accuracy numbers come only from the offline run on real LogHub HDFS\_v1 labels. Report the numbers from your own run and how many log lines were used.
 - Early warnings only detect steady trends. Sudden spikes cannot be forecast.
 - SCLAD is offline only.
 - Remediation is simulated and never touches real systems.
@@ -411,7 +335,7 @@ A 2-core Codespace was too slow and Kafka took about 100 seconds to start, so 4 
 
 **Viva demo (about 5 minutes)**
 
-1. Log in as admin. Show the overview with two hosts online: your laptop (real agent) and a simulated server.
+1. Log in as admin. Show the overview with two hosts online: your laptop and the Codespace, both running the real agent.
 2. Run a CPU stress script on the laptop. A LOW early warning appears, then a HIGH alert. A red pop-up appears on the dashboard and the phone receives the SMS.
 3. Type a wrong password several times over SSH or at the Windows login. The auth detector raises an alert, and a simulated IP block appears.
 4. Acknowledge the alert on the dashboard and show the notification log and audit log.
@@ -426,6 +350,8 @@ A 2-core Codespace was too slow and Kafka took about 100 seconds to start, so 4 
 - Move to managed Kafka and PostgreSQL for larger volumes.
 
 ## 15. Build it on GitHub Codespaces (step by step, with prompts)
+
+**Status (13 Dec 2026): superseded.** The complete code was written directly and delivered as a project zip, with no simulator (real data only). Follow the README in the zip instead of these prompts. They are kept here for reference only.
 
 Everything runs in a GitHub Codespace, so your laptop only needs a browser. You build the project in 10 phases. Each phase has one prompt to paste into your AI coding assistant inside the Codespace (GitHub Copilot Chat in Agent mode, or Claude Code in the terminal).
 
@@ -450,7 +376,7 @@ git commit -m "Phase N: short description"
 git push
 ```
 
-1. Stop the codespace when you finish (**Codespaces → Stop**) to save free hours.
+4. Stop the codespace when you finish (**Codespaces → Stop**) to save free hours.
 
 ### C. The prompts (paste one per phase, in order)
 
@@ -459,7 +385,7 @@ git push
 ```
 Read docs/DESIGN.md. Set up the infrastructure only.
 1. Create .devcontainer/devcontainer.json: Python 3.12, Node 20, the docker-in-docker feature, hostRequirements cpus 4, and forwardPorts 3000, 8000, 8080, 8081, 5432.
-2. Create docker-compose.yml with: Kafka in KRaft mode (single node, no Zookeeper, heap limited to 512 MB), PostgreSQL 16 with a named volume, Kafka UI on port 8080, and Adminer on port 8081. Add healthchecks.
+2. Create docker-compose.yml with: Kafka in KRaft mode (single node, no Zookeeper, heap limited to 512 MB), PostgreSQL 16 with a named volume and port 5432:5432, Kafka UI on port 8080, and Adminer on port 8081. Add healthchecks.
 3. Create .env.example with every setting (database URL, Kafka address, JWT secret, SMS_MODE=simulated, Twilio keys left empty). Add .env to .gitignore.
 4. Create the empty folder structure from section 3a of the design.
 Then run docker compose up -d and show me that Kafka UI and Adminer open. Do not write application code yet.

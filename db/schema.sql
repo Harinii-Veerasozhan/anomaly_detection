@@ -1,145 +1,203 @@
-CREATE TABLE IF NOT EXISTS users (
-    id BIGSERIAL PRIMARY KEY,
-    name TEXT NOT NULL,
-    email TEXT NOT NULL UNIQUE,
-    phone TEXT NOT NULL,
+-- Real-Time Anomaly Detection in IT System Logs
+-- PostgreSQL schema. Runs automatically the first time the postgres container starts.
+-- To run it again from scratch: docker compose down -v && docker compose up -d
+
+-- ---------------------------------------------------------------
+-- Users of the dashboard
+-- ---------------------------------------------------------------
+CREATE TABLE users (
+    id            SERIAL PRIMARY KEY,
+    name          TEXT NOT NULL,
+    email         TEXT NOT NULL UNIQUE,
+    phone         TEXT,
     password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('Admin', 'Viewer')),
-    approved BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    role          TEXT NOT NULL DEFAULT 'viewer' CHECK (role IN ('admin', 'viewer')),
+    approved      BOOLEAN NOT NULL DEFAULT FALSE,
+    sms_enabled   BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_login    TIMESTAMPTZ
 );
 
-CREATE TABLE IF NOT EXISTS notification_prefs (
-    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    sms_enabled BOOLEAN NOT NULL DEFAULT FALSE,
-    min_severity TEXT NOT NULL DEFAULT 'HIGH'
-        CHECK (min_severity IN ('LOW', 'MEDIUM', 'HIGH')),
-    daily_limit INTEGER NOT NULL DEFAULT 20 CHECK (daily_limit >= 0)
+-- ---------------------------------------------------------------
+-- Monitored machines. Each agent authenticates with its own API key.
+-- The 'dashboard' host receives the real login attempts made on the dashboard.
+-- ---------------------------------------------------------------
+CREATE TABLE hosts (
+    id                 SERIAL PRIMARY KEY,
+    host_id            TEXT NOT NULL UNIQUE,
+    hostname           TEXT,
+    os                 TEXT,
+    api_key_hash       TEXT UNIQUE,
+    baseline_ready     BOOLEAN NOT NULL DEFAULT FALSE,
+    baseline_samples   INTEGER NOT NULL DEFAULT 0,
+    retrain_requested  BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen          TIMESTAMPTZ
 );
 
-CREATE TABLE IF NOT EXISTS hosts (
-    id BIGSERIAL PRIMARY KEY,
-    host_id TEXT NOT NULL UNIQUE,
-    hostname TEXT NOT NULL,
-    os TEXT NOT NULL,
-    api_key_hash TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'offline',
-    last_seen TIMESTAMPTZ,
-    baseline_ready BOOLEAN NOT NULL DEFAULT FALSE
+INSERT INTO hosts (host_id, hostname, os) VALUES ('dashboard', 'Dashboard login service', 'web');
+
+-- ---------------------------------------------------------------
+-- Raw real-time data
+-- ---------------------------------------------------------------
+CREATE TABLE metrics (
+    id             BIGSERIAL PRIMARY KEY,
+    host_id        TEXT NOT NULL REFERENCES hosts(host_id) ON DELETE CASCADE,
+    ts             TIMESTAMPTZ NOT NULL,
+    cpu            REAL,
+    mem            REAL,
+    disk           REAL,
+    net_in         REAL,
+    net_out        REAL,
+    resp_ms        REAL,
+    error_count    INTEGER,
+    process_count  INTEGER,
+    top_process    TEXT
+);
+CREATE INDEX idx_metrics_host_ts ON metrics (host_id, ts DESC);
+
+CREATE TABLE auth_events (
+    id         BIGSERIAL PRIMARY KEY,
+    host_id    TEXT NOT NULL REFERENCES hosts(host_id) ON DELETE CASCADE,
+    ts         TIMESTAMPTZ NOT NULL,
+    username   TEXT,
+    source_ip  TEXT,
+    success    BOOLEAN NOT NULL,
+    source     TEXT
+);
+CREATE INDEX idx_auth_host_ts ON auth_events (host_id, ts DESC);
+CREATE INDEX idx_auth_ts ON auth_events (ts DESC);
+
+-- ---------------------------------------------------------------
+-- Detection results
+-- ---------------------------------------------------------------
+CREATE TABLE anomalies (
+    id            BIGSERIAL PRIMARY KEY,
+    host_id       TEXT NOT NULL REFERENCES hosts(host_id) ON DELETE CASCADE,
+    ts            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    log_type      TEXT NOT NULL CHECK (log_type IN ('metrics', 'auth', 'forecast')),
+    severity      TEXT NOT NULL CHECK (severity IN ('LOW', 'MEDIUM', 'HIGH')),
+    ml_flag       BOOLEAN NOT NULL DEFAULT FALSE,
+    rule_flag     BOOLEAN NOT NULL DEFAULT FALSE,
+    predicted     BOOLEAN NOT NULL DEFAULT FALSE,
+    anomaly_type  TEXT NOT NULL,
+    top_feature   TEXT,
+    z_score       REAL,
+    ml_score      REAL,
+    explanation   TEXT NOT NULL,
+    raw           JSONB
+);
+CREATE INDEX idx_anomalies_host_ts ON anomalies (host_id, ts DESC);
+CREATE INDEX idx_anomalies_ts ON anomalies (ts DESC);
+
+CREATE TABLE alerts (
+    id            BIGSERIAL PRIMARY KEY,
+    anomaly_id    BIGINT REFERENCES anomalies(id) ON DELETE SET NULL,
+    host_id       TEXT NOT NULL REFERENCES hosts(host_id) ON DELETE CASCADE,
+    anomaly_type  TEXT NOT NULL,
+    severity      TEXT NOT NULL CHECK (severity IN ('LOW', 'MEDIUM', 'HIGH')),
+    predicted     BOOLEAN NOT NULL DEFAULT FALSE,
+    explanation   TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'acknowledged', 'resolved')),
+    first_seen    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    repeat_count  INTEGER NOT NULL DEFAULT 1,
+    ack_by        INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    ack_at        TIMESTAMPTZ,
+    resolved_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    resolved_at   TIMESTAMPTZ,
+    sms_sent      BOOLEAN NOT NULL DEFAULT FALSE,
+    remediated    BOOLEAN NOT NULL DEFAULT FALSE
+);
+CREATE INDEX idx_alerts_status ON alerts (status, last_seen DESC);
+CREATE INDEX idx_alerts_group ON alerts (host_id, anomaly_type, status);
+
+-- ---------------------------------------------------------------
+-- Response
+-- ---------------------------------------------------------------
+CREATE TABLE notifications_log (
+    id        BIGSERIAL PRIMARY KEY,
+    alert_id  BIGINT REFERENCES alerts(id) ON DELETE SET NULL,
+    user_id   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    channel   TEXT NOT NULL DEFAULT 'sms',
+    mode      TEXT NOT NULL,
+    phone     TEXT,
+    message   TEXT NOT NULL,
+    sent_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    success   BOOLEAN NOT NULL,
+    error     TEXT
 );
 
-CREATE TABLE IF NOT EXISTS metrics (
-    id BIGSERIAL PRIMARY KEY,
-    host_id TEXT NOT NULL REFERENCES hosts(host_id) ON DELETE CASCADE,
-    ts TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    cpu DOUBLE PRECISION NOT NULL,
-    mem DOUBLE PRECISION NOT NULL,
-    disk DOUBLE PRECISION NOT NULL,
-    net_in BIGINT NOT NULL,
-    net_out BIGINT NOT NULL,
-    failed_logins INTEGER NOT NULL DEFAULT 0,
-    resp_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
-    error_count INTEGER NOT NULL DEFAULT 0
+CREATE TABLE remediation_actions (
+    id         BIGSERIAL PRIMARY KEY,
+    alert_id   BIGINT REFERENCES alerts(id) ON DELETE SET NULL,
+    host_id    TEXT NOT NULL,
+    action     TEXT NOT NULL,
+    target     TEXT,
+    ts         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    simulated  BOOLEAN NOT NULL DEFAULT TRUE
 );
 
-CREATE TABLE IF NOT EXISTS anomalies (
-    id BIGSERIAL PRIMARY KEY,
-    host_id TEXT NOT NULL REFERENCES hosts(host_id) ON DELETE CASCADE,
-    ts TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    log_type TEXT NOT NULL,
-    severity TEXT NOT NULL CHECK (severity IN ('LOW', 'MEDIUM', 'HIGH')),
-    ml_flag BOOLEAN NOT NULL DEFAULT FALSE,
-    rule_flag BOOLEAN NOT NULL DEFAULT FALSE,
-    predicted BOOLEAN NOT NULL DEFAULT FALSE,
-    top_feature TEXT,
-    z_score DOUBLE PRECISION,
-    explanation TEXT NOT NULL,
-    raw_json JSONB NOT NULL DEFAULT '{}'::JSONB
+CREATE TABLE blocked_entities (
+    id           BIGSERIAL PRIMARY KEY,
+    alert_id     BIGINT REFERENCES alerts(id) ON DELETE SET NULL,
+    host_id      TEXT NOT NULL,
+    entity_type  TEXT NOT NULL CHECK (entity_type IN ('ip', 'user')),
+    value        TEXT NOT NULL,
+    ts           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    simulated    BOOLEAN NOT NULL DEFAULT TRUE
 );
 
-CREATE TABLE IF NOT EXISTS alerts (
-    id BIGSERIAL PRIMARY KEY,
-    anomaly_id BIGINT NOT NULL REFERENCES anomalies(id) ON DELETE CASCADE,
-    status TEXT NOT NULL DEFAULT 'open'
-        CHECK (status IN ('open', 'acknowledged', 'resolved')),
-    ack_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
-    ack_at TIMESTAMPTZ,
-    resolved_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
-    resolved_at TIMESTAMPTZ,
-    repeat_count INTEGER NOT NULL DEFAULT 1 CHECK (repeat_count >= 1)
+CREATE TABLE audit_log (
+    id       BIGSERIAL PRIMARY KEY,
+    user_id  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    action   TEXT NOT NULL,
+    details  TEXT,
+    ip       TEXT,
+    ts       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS notifications_log (
-    id BIGSERIAL PRIMARY KEY,
-    alert_id BIGINT NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
-    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    channel TEXT NOT NULL,
-    sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    success BOOLEAN NOT NULL,
-    error TEXT
+-- ---------------------------------------------------------------
+-- Rule thresholds and detector settings (editable by admins on the dashboard)
+-- ---------------------------------------------------------------
+CREATE TABLE settings (
+    name         TEXT PRIMARY KEY,
+    value        REAL NOT NULL,
+    description  TEXT
 );
 
-CREATE TABLE IF NOT EXISTS remediation_actions (
-    id BIGSERIAL PRIMARY KEY,
-    anomaly_id BIGINT NOT NULL REFERENCES anomalies(id) ON DELETE CASCADE,
-    host_id TEXT NOT NULL REFERENCES hosts(host_id) ON DELETE CASCADE,
-    action TEXT NOT NULL,
-    ts TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
+INSERT INTO settings (name, value, description) VALUES
+    ('cpu',                  90,   'CPU usage above this % is an anomaly'),
+    ('mem',                  90,   'Memory usage above this % is an anomaly'),
+    ('disk',                 90,   'Disk usage above this % is an anomaly'),
+    ('failed_logins',        10,   'More failed logins than this per minute is an anomaly'),
+    ('resp_ms',              2000, 'Response time above this many ms is an anomaly'),
+    ('error_count',          20,   'More error log lines than this per minute is an anomaly'),
+    ('forecast_horizon_min', 15,   'Warn when a metric is predicted to cross its threshold within this many minutes'),
+    ('alert_group_minutes',  10,   'Repeats of the same problem on the same host within this window update one alert');
 
-CREATE TABLE IF NOT EXISTS blocked_entities (
-    id BIGSERIAL PRIMARY KEY,
-    anomaly_id BIGINT NOT NULL REFERENCES anomalies(id) ON DELETE CASCADE,
-    entity_type TEXT NOT NULL CHECK (entity_type IN ('ip', 'user')),
-    value TEXT NOT NULL,
-    ts TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS audit_log (
-    id BIGSERIAL PRIMARY KEY,
-    user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
-    action TEXT NOT NULL,
-    ts TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    details JSONB NOT NULL DEFAULT '{}'::JSONB
-);
-
-CREATE TABLE IF NOT EXISTS settings (
-    name TEXT PRIMARY KEY,
-    value JSONB NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_metrics_host_id ON metrics(host_id);
-CREATE INDEX IF NOT EXISTS idx_metrics_ts ON metrics(ts);
-CREATE INDEX IF NOT EXISTS idx_anomalies_host_id ON anomalies(host_id);
-CREATE INDEX IF NOT EXISTS idx_anomalies_ts ON anomalies(ts);
-CREATE INDEX IF NOT EXISTS idx_alerts_anomaly_id ON alerts(anomaly_id);
-CREATE INDEX IF NOT EXISTS idx_alerts_status ON alerts(status);
-CREATE INDEX IF NOT EXISTS idx_notifications_log_alert_id ON notifications_log(alert_id);
-CREATE INDEX IF NOT EXISTS idx_notifications_log_sent_at ON notifications_log(sent_at);
-CREATE INDEX IF NOT EXISTS idx_remediation_actions_host_id ON remediation_actions(host_id);
-CREATE INDEX IF NOT EXISTS idx_remediation_actions_ts ON remediation_actions(ts);
-CREATE INDEX IF NOT EXISTS idx_blocked_entities_ts ON blocked_entities(ts);
-CREATE INDEX IF NOT EXISTS idx_audit_log_ts ON audit_log(ts);
-
-INSERT INTO settings (name, value) VALUES
-    ('cpu', '90'::JSONB),
-    ('mem', '90'::JSONB),
-    ('disk', '90'::JSONB),
-    ('failed_logins', '10'::JSONB),
-    ('resp_ms', '2000'::JSONB),
-    ('error_count', '20'::JSONB)
-ON CONFLICT (name) DO NOTHING;
-
-CREATE OR REPLACE FUNCTION notify_new_alert() RETURNS TRIGGER AS $$
+-- ---------------------------------------------------------------
+-- Live push: every new or changed alert sends a notification on channel 'new_alert'.
+-- The backend forwards it to the dashboard over WebSocket; the notifier sends SMS.
+-- ---------------------------------------------------------------
+CREATE OR REPLACE FUNCTION notify_alert() RETURNS trigger AS $$
 BEGIN
-    PERFORM pg_notify('new_alert', NEW.id::TEXT);
+    IF TG_OP = 'INSERT'
+       OR NEW.severity IS DISTINCT FROM OLD.severity
+       OR NEW.status IS DISTINCT FROM OLD.status
+       OR NEW.repeat_count IS DISTINCT FROM OLD.repeat_count THEN
+        PERFORM pg_notify('new_alert', json_build_object(
+            'id', NEW.id,
+            'op', TG_OP,
+            'severity', NEW.severity,
+            'old_severity', CASE WHEN TG_OP = 'UPDATE' THEN OLD.severity ELSE NULL END,
+            'status', NEW.status
+        )::text);
+    END IF;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS alerts_notify_new_alert ON alerts;
 CREATE TRIGGER alerts_notify_new_alert
-    AFTER INSERT ON alerts
-    FOR EACH ROW
-    EXECUTE FUNCTION notify_new_alert();
+    AFTER INSERT OR UPDATE ON alerts
+    FOR EACH ROW EXECUTE FUNCTION notify_alert();
