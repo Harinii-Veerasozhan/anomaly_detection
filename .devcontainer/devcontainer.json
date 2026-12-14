@@ -1,0 +1,24 @@
+{
+  "name": "Real-Time Anomaly Detection",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+    "ghcr.io/devcontainers/features/node:1": { "version": "20" }
+  },
+  "hostRequirements": { "cpus": 4, "memory": "8gb" },
+  "forwardPorts": [3000, 8000, 8080, 8081],
+  "portsAttributes": {
+    "3000": { "label": "Dashboard (frontend)", "onAutoForward": "notify" },
+    "8000": { "label": "Backend API (/api/docs)" },
+    "8080": { "label": "Kafka UI" },
+    "8081": { "label": "Adminer (database)" },
+    "5432": { "label": "PostgreSQL", "onAutoForward": "ignore" },
+    "9092": { "label": "Kafka", "onAutoForward": "ignore" }
+  },
+  "postCreateCommand": "pip install --user -r agent/requirements.txt -r tests/requirements.txt && cp -n .env.example .env || true",
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-python.python", "ms-azuretools.vscode-docker"]
+    }
+  }
+}
