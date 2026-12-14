@@ -15,7 +15,7 @@ export default function AuthActivity() {
 
   return (
     <div className="page">
-      <h1>Login Activity</h1>
+      <h1>Logins</h1>
       <p className="muted">Real login attempts from every agent (SSH, sudo, su, Windows logons) and from this dashboard.</p>
       <ErrorNote error={summary.error || events.error} />
       <Card title="Login attempts per minute (last hour)">
@@ -27,8 +27,8 @@ export default function AuthActivity() {
               <YAxis allowDecimals={false} fontSize={11} />
               <Tooltip />
               <Legend />
-              <Bar dataKey="Failed" stackId="a" fill="#dc2626" />
-              <Bar dataKey="Successful" stackId="a" fill="#16a34a" />
+              <Bar dataKey="Failed" stackId="a" fill="#ef4444" />
+              <Bar dataKey="Successful" stackId="a" fill="#22c55e" />
             </BarChart>
           </ResponsiveContainer>
         )}

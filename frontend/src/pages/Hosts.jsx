@@ -78,7 +78,7 @@ export default function Hosts() {
 
   return (
     <div className="page">
-      <h1>Hosts</h1>
+      <h1>Machines</h1>
       <ErrorNote error={error} />
       {isAdmin && (
         <Card title="Add a machine to monitor">
@@ -99,7 +99,7 @@ export default function Hosts() {
             return (
               <div key={h.host_id} className={`host-card host-${state}`}>
                 <div className="host-head">
-                  <Link to={`/hosts/${h.host_id}`} className="host-name">{h.host_id}</Link>
+                  <Link to={`/live/${h.host_id}`} className="host-name">{h.host_id}</Link>
                   <span className={`badge state-${state}`}>{state}</span>
                 </div>
                 <div className="muted small">{h.hostname || "agent not connected yet"} {h.os ? `· ${h.os}` : ""}</div>

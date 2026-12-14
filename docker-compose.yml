@@ -76,11 +76,14 @@ services:
     restart: unless-stopped
 
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      network: host
     container_name: anomaly-backend
     env_file: .env
     volumes:
       - ./logs:/app/logs
+      - ./agent:/app/agent_dist:ro
     ports:
       - "8000:8000"
     depends_on:
@@ -91,7 +94,9 @@ services:
     restart: unless-stopped
 
   detector:
-    build: ./detector
+    build:
+      context: ./detector
+      network: host
     container_name: anomaly-detector
     env_file: .env
     volumes:
@@ -105,7 +110,9 @@ services:
     restart: unless-stopped
 
   notifier:
-    build: ./notifier
+    build:
+      context: ./notifier
+      network: host
     container_name: anomaly-notifier
     env_file: .env
     volumes:
@@ -116,7 +123,9 @@ services:
     restart: unless-stopped
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      network: host
     container_name: anomaly-frontend
     ports:
       - "3000:80"

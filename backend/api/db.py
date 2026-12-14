@@ -63,3 +63,16 @@ def execute(sql: str, params=None) -> int:
 def audit(user_id: int | None, action: str, details: str = "", ip: str | None = None) -> None:
     execute("INSERT INTO audit_log (user_id, action, details, ip) VALUES (%s, %s, %s, %s)",
             (user_id, action, details, ip))
+
+
+MIGRATIONS = [
+    "ALTER TABLE hosts ADD COLUMN IF NOT EXISTS last_ip TEXT",
+    "ALTER TABLE hosts ADD COLUMN IF NOT EXISTS cpu_count INTEGER",
+    "ALTER TABLE hosts ADD COLUMN IF NOT EXISTS mem_total_gb REAL",
+    "ALTER TABLE hosts ADD COLUMN IF NOT EXISTS boot_time TIMESTAMPTZ",
+]
+
+
+def migrate() -> None:
+    for sql in MIGRATIONS:
+        execute(sql)

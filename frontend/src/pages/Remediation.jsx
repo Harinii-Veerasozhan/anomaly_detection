@@ -14,7 +14,7 @@ export default function Remediation() {
 
   return (
     <div className="page">
-      <h1>Remediation</h1>
+      <h1>Response</h1>
       <p className="muted">
         HIGH alerts trigger an automatic response. In this project the response is <b>simulated</b>: it is recorded here
         and never touches the real machine.

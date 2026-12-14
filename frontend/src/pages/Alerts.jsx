@@ -32,7 +32,7 @@ export default function Alerts() {
 
   return (
     <div className="page">
-      <h1>Live Alerts</h1>
+      <h1>Alerts</h1>
       <div className="toolbar">
         <div className="tabs">
           <button className={view === "alerts" ? "tab active" : "tab"} onClick={() => setView("alerts")}>Alerts</button>

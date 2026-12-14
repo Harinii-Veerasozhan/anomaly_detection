@@ -40,7 +40,12 @@ from pathlib import Path
 import psutil
 import requests
 
-AGENT_VERSION = "1.0.0"
+AGENT_VERSION = "1.1.0"
+SYSTEM_INFO = {
+    "cpu_count": psutil.cpu_count(logical=True),
+    "mem_total_gb": round(psutil.virtual_memory().total / 1024**3, 1),
+    "boot_time": psutil.boot_time(),
+}
 MAX_BATCH = 500
 MAX_BUFFER_LINES = 20000
 
@@ -328,8 +333,9 @@ class MetricCollector:
         self.last_time = time.time()
         self.procs: dict[int, psutil.Process] = {}
 
-    def _top_process(self) -> str | None:
-        best, best_cpu = None, -1.0
+    def _top_processes(self, n: int = 5) -> list[dict]:
+        """The busiest processes right now (CPU % since the last reading, memory %)."""
+        procs = []
         seen = set()
         for p in psutil.process_iter(["name"]):
             seen.add(p.pid)
@@ -337,20 +343,24 @@ class MetricCollector:
             if proc is None:
                 self.procs[p.pid] = p
                 try:
-                    p.cpu_percent(None)
+                    p.cpu_percent(None)  # first call only primes the counter
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     pass
                 continue
             try:
-                c = proc.cpu_percent(None)
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                cpu = proc.cpu_percent(None)
+                mem = proc.memory_percent()
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                 continue
-            if c > best_cpu:
-                best, best_cpu = p.info.get("name"), c
+            name = (p.info.get("name") or "?")[:120]
+            if name in ("System Idle Process", "idle"):
+                continue
+            procs.append({"name": name, "cpu": round(cpu, 1), "mem": round(min(mem, 100.0), 1)})
         for pid in list(self.procs):
             if pid not in seen:
                 del self.procs[pid]
-        return best
+        procs.sort(key=lambda x: (x["cpu"], x["mem"]), reverse=True)
+        return procs[:n]
 
     def _response_ms(self) -> float | None:
         if not self.check_url:
@@ -369,6 +379,7 @@ class MetricCollector:
         net_in = (net.bytes_recv - self.last_net.bytes_recv) / 1024 / elapsed
         net_out = (net.bytes_sent - self.last_net.bytes_sent) / 1024 / elapsed
         self.last_net, self.last_time = net, now
+        top = self._top_processes()
         return {
             "kind": "metrics",
             "cpu": round(psutil.cpu_percent(None), 1),
@@ -377,8 +388,9 @@ class MetricCollector:
             "net_in": round(max(net_in, 0.0), 1),
             "net_out": round(max(net_out, 0.0), 1),
             "process_count": len(psutil.pids()),
-            "top_process": self._top_process(),
             "resp_ms": self._response_ms(),
+            "top_process": top[0]["name"] if top else None,
+            "top_processes": top,
         }
 
 
@@ -401,6 +413,7 @@ class Sender:
             "agent_version": AGENT_VERSION,
             "hostname": socket.gethostname(),
             "os": f"{platform.system()} {platform.release()}",
+            "system": SYSTEM_INFO,
             "records": records,
         }
         try:
@@ -477,7 +490,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Real-time monitoring agent")
     ap.add_argument("--server", required=True, help="Dashboard address, e.g. http://localhost:3000")
     ap.add_argument("--api-key", default=os.environ.get("AGENT_API_KEY"), help="Host API key (or env AGENT_API_KEY)")
-    ap.add_argument("--interval", type=float, default=5.0, help="Seconds between metric readings (default 5)")
+    ap.add_argument("--interval", type=float, default=2.0, help="Seconds between metric readings (default 2)")
     ap.add_argument("--check-url", default=None, help="URL whose response time is measured (default: server /api/health)")
     ap.add_argument("--no-check-url", action="store_true", help="Do not measure response time")
     ap.add_argument("--watch-log", action="append", default=[], help="Log file to count ERROR lines in (repeatable)")

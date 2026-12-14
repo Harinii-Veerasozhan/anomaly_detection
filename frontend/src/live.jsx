@@ -1,10 +1,14 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { api, wsUrl } from "./api.js";
 
-// Live alerts over WebSocket: pop-ups, beep, bell count, tab title and browser notifications.
-const LiveContext = createContext({ version: 0, active: [], connected: false });
+// Everything live comes through one WebSocket:
+//   "metric" -> a real reading from an agent (every 2 s per machine)
+//   "auth"   -> a real login attempt
+//   "alert"  -> a new or changed alert from the detector
+export const LiveContext = createContext(null);
 const RANK = { LOW: 1, MEDIUM: 2, HIGH: 3 };
+const WINDOW_MS = 10 * 60 * 1000; // keep the last 10 minutes per machine in memory
 
 function beep(severity) {
   try {
@@ -35,13 +39,32 @@ function notifyBrowser(alert) {
   }
 }
 
+export function toPoint(m) {
+  return {
+    t: new Date(m.ts).getTime(),
+    cpu: m.cpu, mem: m.mem, disk: m.disk,
+    net_in: m.net_in, net_out: m.net_out,
+    resp_ms: m.resp_ms, error_count: m.error_count,
+  };
+}
+
+function trim(points, now) {
+  const cutoff = now - WINDOW_MS;
+  let i = 0;
+  while (i < points.length && points[i].t < cutoff) i += 1;
+  return i ? points.slice(i) : points;
+}
+
 export function LiveProvider({ children }) {
   const [version, setVersion] = useState(0);
   const [active, setActive] = useState([]);
   const [connected, setConnected] = useState(false);
+  const [series, setSeries] = useState({});   // host -> [{t, cpu, mem, ...}]
+  const [latest, setLatest] = useState({});   // host -> last reading (incl. top_processes)
+  const [logins, setLogins] = useState([]);   // most recent login attempts, newest first
   const wsRef = useRef(null);
 
-  // Load the list of unresolved alerts (for the bell and the red bar).
+  // Unresolved alerts (bell, red bar, alert feed). Reloaded whenever an alert changes.
   useEffect(() => {
     let cancelled = false;
     api("/alerts?status=active&limit=500")
@@ -52,17 +75,58 @@ export function LiveProvider({ children }) {
     };
   }, [version]);
 
-  // Tab title shows the number of open alerts.
   useEffect(() => {
     const open = active.filter((a) => a.status === "open").length;
     document.title = open ? `(${open}) Anomaly Monitor` : "Anomaly Monitor";
   }, [active]);
 
-  // WebSocket with automatic reconnect.
+  // Fill a machine's history from the database (used when the page opens).
+  const seed = useCallback((hostId, rows) => {
+    const pts = rows.map(toPoint);
+    setSeries((s) => {
+      const existing = s[hostId] || [];
+      const lastSeeded = pts.length ? pts[pts.length - 1].t : 0;
+      const merged = [...pts, ...existing.filter((p) => p.t > lastSeeded)];
+      return { ...s, [hostId]: trim(merged, Date.now()) };
+    });
+    if (rows.length) {
+      setLatest((l) => (l[hostId] ? l : { ...l, [hostId]: rows[rows.length - 1] }));
+    }
+  }, []);
+
+  const seedLogins = useCallback((rows) => setLogins(rows.slice(0, 50)), []);
+
   useEffect(() => {
     let stopped = false;
     let retry = null;
     let ping = null;
+
+    const onAlert = (msg) => {
+      const a = msg.alert;
+      const isNew = msg.op === "INSERT";
+      const upgraded = msg.old_severity && RANK[a.severity] > RANK[msg.old_severity];
+      if ((isNew || upgraded) && a.status !== "resolved") {
+        const text = `${upgraded ? "Now " : ""}${a.severity} on ${a.host_id}: ${a.explanation}`;
+        const style = { maxWidth: 480, background: "#16213a", color: "#e7ecf6", border: "1px solid #1f2b47" };
+        if (a.severity === "HIGH") toast.error(text, { duration: 10000, style });
+        else if (a.severity === "MEDIUM") toast(text, { icon: "⚠️", duration: 7000, style });
+        else toast(text, { icon: "📈", duration: 6000, style });
+        if (a.severity !== "LOW") beep(a.severity);
+        notifyBrowser(a);
+      }
+      setVersion((v) => v + 1);
+    };
+
+    const onMetric = (msg) => {
+      const now = Date.now();
+      const p = toPoint(msg.data);
+      setSeries((s) => ({ ...s, [msg.host_id]: trim([...(s[msg.host_id] || []), p], now) }));
+      setLatest((l) => ({ ...l, [msg.host_id]: msg.data }));
+    };
+
+    const onAuth = (msg) => {
+      setLogins((rows) => [{ ...msg.data, host_id: msg.host_id, id: `${msg.data.ts}-${Math.random()}` }, ...rows].slice(0, 50));
+    };
 
     const connect = () => {
       const ws = new WebSocket(wsUrl());
@@ -78,20 +142,9 @@ export function LiveProvider({ children }) {
         } catch {
           return;
         }
-        if (msg.type !== "alert") return;
-        const a = msg.alert;
-        const isNew = msg.op === "INSERT";
-        const upgraded = msg.old_severity && RANK[a.severity] > RANK[msg.old_severity];
-        if ((isNew || upgraded) && a.status !== "resolved") {
-          const text = `${upgraded ? "Now " : ""}${a.severity} on ${a.host_id}: ${a.explanation}`;
-          const style = { maxWidth: 480 };
-          if (a.severity === "HIGH") toast.error(text, { duration: 10000, style });
-          else if (a.severity === "MEDIUM") toast(text, { icon: "⚠️", duration: 7000, style });
-          else toast(text, { icon: "📈", duration: 6000, style });
-          if (a.severity !== "LOW") beep(a.severity);
-          notifyBrowser(a);
-        }
-        setVersion((v) => v + 1);
+        if (msg.type === "alert") onAlert(msg);
+        else if (msg.type === "metric") onMetric(msg);
+        else if (msg.type === "auth") onAuth(msg);
       };
       ws.onclose = (ev) => {
         setConnected(false);
@@ -112,7 +165,11 @@ export function LiveProvider({ children }) {
 
   const bump = () => setVersion((v) => v + 1);
 
-  return <LiveContext.Provider value={{ version, active, connected, bump }}>{children}</LiveContext.Provider>;
+  return (
+    <LiveContext.Provider value={{ version, active, connected, bump, series, latest, logins, seed, seedLogins }}>
+      {children}
+    </LiveContext.Provider>
+  );
 }
 
 export function useLive() {

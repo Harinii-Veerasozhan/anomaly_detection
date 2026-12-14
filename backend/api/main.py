@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 from . import db, kafka_producer, live
 from .logging_setup import setup_logging
@@ -24,6 +26,7 @@ log = logging.getLogger("backend")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_pool()
+    db.migrate()
     kafka_producer.init_producer()
     stop = live.start_listener(asyncio.get_running_loop())
     log.info("Backend started")
@@ -71,6 +74,20 @@ app.include_router(data.router)
 def health():
     db.query_one("SELECT 1 AS ok")
     return {"status": "ok"}
+
+
+AGENT_DIR = os.environ.get("AGENT_DIR", "/app/agent_dist")
+
+
+@app.get("/api/agent/{filename}", tags=["agent"])
+def download_agent(filename: str):
+    """The monitoring agent, so any machine can download it straight from the dashboard."""
+    if filename not in ("agent.py", "requirements.txt"):
+        raise HTTPException(404, "Not found")
+    path = os.path.join(AGENT_DIR, filename)
+    if not os.path.exists(path):
+        raise HTTPException(404, "Agent files are not mounted into the backend container")
+    return FileResponse(path, media_type="text/plain", filename=filename)
 
 
 @app.websocket("/api/ws")

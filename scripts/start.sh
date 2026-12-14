@@ -12,6 +12,7 @@ if [ ! -f .env ]; then
   echo "Created .env with a random database password and JWT secret."
 fi
 
+[ -d backend/wheels ] && [ -d detector/wheels ] && [ -d notifier/wheels ] || bash scripts/download_wheels.sh
 docker compose up -d --build
 
 echo -n "Waiting for the backend"

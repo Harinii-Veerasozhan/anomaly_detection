@@ -1,7 +1,7 @@
 # Monitoring agent
 
 `agent.py` runs on any machine you want to watch. It reads that machine's **real** CPU, memory, disk,
-network, response time, error logs and login attempts, and sends them to the server every 5 seconds.
+network, busiest processes, response time, error logs and login attempts, and sends them to the server every 2 seconds.
 
 ## 1. Get an API key
 
@@ -42,7 +42,7 @@ sudo python3 agent.py --server https://<codespace-name>-3000.app.github.dev --ap
 
 | Option | Meaning |
 | --- | --- |
-| `--interval 5` | Seconds between readings |
+| `--interval 2` | Seconds between readings |
 | `--check-url URL` | Measure the response time of this URL (default: server `/api/health`) |
 | `--no-check-url` | Do not measure response time |
 | `--watch-log FILE` | Count ERROR / CRITICAL / FATAL / Traceback lines in this file (repeatable) |

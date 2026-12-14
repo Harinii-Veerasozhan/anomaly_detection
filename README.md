@@ -53,16 +53,22 @@ Enter your name, email, phone with country code (for SMS, e.g. `+919876543210`) 
 ## 3. Log in and add a machine
 
 1. Open the **Ports** tab, click the globe next to **3000** and log in.
-2. Go to **Hosts → Add host**, type `codespace`, and copy the API key (shown once).
+2. The **Live** screen opens. Click **＋ Monitor this device** to add the computer you are browsing from:
+   it creates the machine, detects Windows / macOS / Linux and shows the exact commands to run there.
+   For the Codespace itself, use **Machines → Add host** (`codespace`) and the command below.
 
 ## 4. Start the agent (real data)
 
 In a second terminal in the Codespace:
 
 ```bash
-pip install -r agent/requirements.txt          # already done if the devcontainer was used
+pip install -r agent/requirements.txt
 python agent/agent.py --server http://localhost:3000 --api-key <KEY> --watch-log logs/backend.log
 ```
+
+Readings arrive every 2 seconds and are pushed straight to the dashboard over WebSocket, so the gauges
+and graphs move in real time. The dashboard recognises **this device** (the machine you are browsing from)
+by matching its network address with the agent's, and opens its live view automatically.
 
 The host shows **learning** for 10 minutes (`BASELINE_MINUTES` in `.env`) while it learns what is
 normal for that machine. Rules and early warnings work from the first second. After that, the
@@ -76,7 +82,7 @@ the agent there with the public address. See `agent/README.md`.
 
 | What | Where |
 | --- | --- |
-| Dashboard | port **3000** |
+| Dashboard (Live view of this device, Alerts, Machines, Logins, Response, Settings) | port **3000** |
 | API docs with "Try it out" | port **8000**, path `/api/docs` |
 | Live Kafka messages | port **8080** → Topics → `system-logs` / `auth-logs` → Messages |
 | Database tables | port **8081** (Adminer). System PostgreSQL, Server `postgres`, user, password and database from `.env` |

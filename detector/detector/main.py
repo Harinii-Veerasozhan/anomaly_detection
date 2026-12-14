@@ -29,7 +29,7 @@ TOPIC_METRICS = os.environ.get("TOPIC_METRICS", "system-logs")
 TOPIC_AUTH = os.environ.get("TOPIC_AUTH", "auth-logs")
 MODEL_DIR = os.environ.get("MODEL_DIR", "/app/models")
 BASELINE_MINUTES = float(os.environ.get("BASELINE_MINUTES", "10"))
-AGENT_INTERVAL_SECONDS = 5
+AGENT_INTERVAL_SECONDS = float(os.environ.get("AGENT_INTERVAL", "2"))
 TICK_SECONDS = 5
 FORECAST_EVERY = 30
 REFRESH_EVERY = 30
@@ -139,7 +139,7 @@ class Detector:
                 model.save()
                 self.store.set_baseline(host_id, True, self.baseline_size)
                 log.info("Baseline learned for %s; ML scoring is now active", host_id)
-            elif model.progress % 12 == 0:
+            elif model.progress % 15 == 0:
                 self.store.set_baseline(host_id, False, model.progress)
 
         ml_flag = bool(score and score.ml_flag)

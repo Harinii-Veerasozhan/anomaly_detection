@@ -57,6 +57,13 @@ class ConnectionManager:
 
 
 manager = ConnectionManager()
+_loop: asyncio.AbstractEventLoop | None = None
+
+
+def publish(message: dict) -> None:
+    """Send a message to every open dashboard. Safe to call from any thread."""
+    if _loop is not None and manager.clients:
+        asyncio.run_coroutine_threadsafe(manager.broadcast(message), _loop)
 
 
 def _listen_forever(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> None:
@@ -93,6 +100,8 @@ def _listen_forever(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> N
 
 
 def start_listener(loop: asyncio.AbstractEventLoop) -> threading.Event:
+    global _loop
+    _loop = loop
     stop = threading.Event()
     threading.Thread(target=_listen_forever, args=(loop, stop), daemon=True, name="alert-listener").start()
     return stop

@@ -24,3 +24,4 @@ offline/results/*.csv
 # Editors / OS
 .DS_Store
 .idea/
+*/wheels/

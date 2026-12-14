@@ -31,6 +31,10 @@ CREATE TABLE hosts (
     baseline_ready     BOOLEAN NOT NULL DEFAULT FALSE,
     baseline_samples   INTEGER NOT NULL DEFAULT 0,
     retrain_requested  BOOLEAN NOT NULL DEFAULT FALSE,
+    last_ip            TEXT,
+    cpu_count          INTEGER,
+    mem_total_gb       REAL,
+    boot_time          TIMESTAMPTZ,
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen          TIMESTAMPTZ
 );

@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from .. import config, db, kafka_producer
+from .. import config, db, kafka_producer, live
 from ..security import client_ip, create_token, get_current_user, hash_password, verify_password
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -33,16 +33,18 @@ class LoginIn(BaseModel):
 
 
 def _publish_login(email: str, ip: str, success: bool) -> None:
+    event = {
+        "host_id": "dashboard",
+        "kind": "auth",
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "username": email,
+        "source_ip": ip,
+        "success": success,
+        "source": "dashboard",
+    }
     try:
-        kafka_producer.publish(config.TOPIC_AUTH, "dashboard", {
-            "host_id": "dashboard",
-            "kind": "auth",
-            "ts": datetime.now(timezone.utc).isoformat(),
-            "username": email,
-            "source_ip": ip,
-            "success": success,
-            "source": "dashboard",
-        })
+        kafka_producer.publish(config.TOPIC_AUTH, "dashboard", event)
+        live.publish({"type": "auth", "host_id": "dashboard", "data": event})
     except Exception as exc:
         log.error("Could not publish dashboard login event: %s", exc)
 
