@@ -258,6 +258,25 @@ label.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 4
 .login-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; padding: 6px 0; border-bottom: 1px solid #f1f5f9; }
 .login-row:last-child { border-bottom: none; }
 
+.inventory-summary { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 6px 10px; margin: 0; font-size: 12px; }
+.inventory-summary dt { color: var(--muted); }
+.inventory-summary dd { margin: 0; overflow-wrap: anywhere; color: #334155; }
+.inventory-details { margin-top: 12px; font-size: 12px; color: var(--primary); }
+.inventory-details summary { cursor: pointer; }
+.inventory-json { max-height: 320px; overflow: auto; padding: 10px; border-radius: 8px; background: #f8fafc; color: #334155; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.log-feed { display: flex; flex-direction: column; max-height: 460px; overflow-y: auto; }
+.log-row { padding: 8px 0; border-bottom: 1px solid #f1f5f9; }
+.log-row:last-child { border-bottom: none; }
+.log-meta { display: flex; align-items: center; gap: 7px; min-width: 0; margin-bottom: 4px; }
+.log-meta time { margin-left: auto; color: var(--dim); font-size: 10px; white-space: nowrap; }
+.log-source { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.log-level-critical, .log-level-error { color: #b91c1c; background: var(--high-bg); }
+.log-level-warning { color: #b45309; background: var(--warn-bg); }
+.log-level-debug { color: #475569; background: #f1f5f9; }
+.log-level-info { color: #1d4ed8; background: #eff6ff; }
+.log-message { color: #334155; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .onboard { border: 1px dashed #cbd5e1; border-radius: 16px; padding: 26px; text-align: center; background: #fff; }
 .onboard h2 { color: var(--text); font-size: 20px; text-transform: none; letter-spacing: 0; margin-bottom: 6px; }
 .os-tabs { display: flex; gap: 6px; }

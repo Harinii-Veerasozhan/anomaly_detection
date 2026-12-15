@@ -1,8 +1,8 @@
 # Real-Time Anomaly Detection in IT System Logs Using Streaming Analytics
 
-A monitoring agent on each machine streams **real** system metrics, error logs and login
-attempts through **Kafka** to a hybrid **Isolation Forest + rules** detector. Every anomaly gets a
-severity (LOW / MEDIUM / HIGH) and a plain-language explanation. Anomalies are stored in
+A monitoring agent on each machine streams **real** system metrics and login attempts through
+**Kafka** to a hybrid **Isolation Forest + rules** detector, while inventory and live real log lines
+are stored in PostgreSQL and pushed to the dashboard. Every anomaly gets a severity (LOW / MEDIUM / HIGH) and a plain-language explanation. Anomalies are stored in
 **PostgreSQL**, pushed live to a **React** dashboard, and HIGH ones also send an **SMS**.
 
 No simulated data is used in the live system. Everything shown comes from real machines.
@@ -20,7 +20,7 @@ No simulated data is used in the live system. Everything shown comes from real m
 
 | Part | Folder | Technology | Port |
 | --- | --- | --- | --- |
-| Monitoring agent | `agent/` | Python, psutil | runs on each monitored machine |
+| Monitoring agent | `agent/` | Python, psutil | runs on each monitored machine; streams inventory and real logs |
 | Backend API | `backend/` | FastAPI, PyJWT, bcrypt, psycopg2, confluent-kafka | 8000 |
 | Detector | `detector/` | scikit-learn Isolation Forest, NumPy | (no port) |
 | Notifier | `notifier/` | Twilio REST API or simulated | (no port) |
@@ -44,7 +44,7 @@ That single command:
 3. starts **Kafka, PostgreSQL, backend, detector, notifier, dashboard, Kafka UI and Adminer**
    (and repairs Docker automatically if it was left in a broken state),
 4. creates the **admin account** (`admin@demo.com` / `admin12345`, set in `.env`) if none exists,
-5. registers this machine as `codespace` and starts its **monitoring agent in the background**,
+5. registers this machine as `codespace` in Codespaces or by its sanitized hostname elsewhere, then starts its **monitoring agent in the background**,
 6. prints the link for every port.
 
 Stop everything (data is kept): `bash stop.sh`. Watch the agent: `tail -f logs/agent.log`.
@@ -60,6 +60,7 @@ the exact commands for Windows, macOS or Linux, with the key already filled in.
 | What | Where |
 | --- | --- |
 | Dashboard (Dashboard, Alerts, Machines, Settings) | port **3000** |
+| Current machine's inventory and live real log lines | dashboard **Live** view |
 | API docs with "Try it out" | port **8000**, path `/api/docs` |
 | Live Kafka messages | port **8080** → Topics → `system-logs` / `auth-logs` → Messages |
 | Database tables | port **8081** (Adminer). System PostgreSQL, Server `postgres`, user, password and database from `.env` |
@@ -120,9 +121,10 @@ pip install -r tests/requirements.txt
 python -m pytest tests -q
 ```
 
-41 tests cover the rules, severity, forecaster, Isolation Forest models, alert grouping, the full
+47 tests cover the rules, severity, forecaster, Isolation Forest models, alert grouping, the full
 detector flow (learning → CPU incident → grouped HIGH alert → remediation; dashboard brute force →
-IP block; rising disk → early warning), the agent's Linux and Windows log parsers, the SMS text and SCLAD.
+IP block; rising disk → early warning), the agent's Linux and Windows log parsers and system inventory,
+real log batching, the SMS text and SCLAD.
 
 ## 8. Where the data is stored
 
@@ -133,6 +135,8 @@ Everything is saved in **PostgreSQL** (Adminer on port 8081 is only a viewer for
 | Someone signs up / an admin approves them | `users` |
 | Any login attempt on the dashboard or a monitored machine | `auth_events`, `audit_log` |
 | Every agent reading (every 2 s) | `metrics` |
+| Agent system details and latest inventory time | `hosts.inventory`, `hosts.inventory_at` |
+| Real system, watched-file, journal and container log lines (2-day retention) | `logs` |
 | Every detection | `anomalies` |
 | Grouped problem shown on the dashboard, acknowledge / resolve | `alerts` |
 | SMS sent or simulated | `notifications_log` |

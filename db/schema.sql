@@ -35,6 +35,8 @@ CREATE TABLE hosts (
     cpu_count          INTEGER,
     mem_total_gb       REAL,
     boot_time          TIMESTAMPTZ,
+    inventory          JSONB,
+    inventory_at       TIMESTAMPTZ,
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen          TIMESTAMPTZ
 );
@@ -56,9 +58,23 @@ CREATE TABLE metrics (
     resp_ms        REAL,
     error_count    INTEGER,
     process_count  INTEGER,
-    top_process    TEXT
+    top_process    TEXT,
+    disk_read_kbps REAL,
+    disk_write_kbps REAL,
+    temp_c         REAL,
+    battery_percent REAL
 );
 CREATE INDEX idx_metrics_host_ts ON metrics (host_id, ts DESC);
+
+CREATE TABLE logs (
+    id       BIGSERIAL PRIMARY KEY,
+    host_id  TEXT NOT NULL REFERENCES hosts(host_id) ON DELETE CASCADE,
+    ts       TIMESTAMPTZ NOT NULL,
+    source   TEXT,
+    level    TEXT,
+    message  TEXT
+);
+CREATE INDEX idx_logs_host_ts ON logs (host_id, ts DESC);
 
 CREATE TABLE auth_events (
     id         BIGSERIAL PRIMARY KEY,

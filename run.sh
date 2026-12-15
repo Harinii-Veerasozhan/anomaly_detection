@@ -10,8 +10,30 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 LOG=logs/run.log
-mkdir -p logs
 say() { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "Docker is required. Install it on Linux, then log out and back in:"
+  echo "  curl -fsSL https://get.docker.com | sh"
+  echo "  sudo usermod -aG docker \$USER"
+  echo "  Log out and back in, then run bash run.sh again."
+  exit 1
+fi
+if ! docker compose version >/dev/null 2>&1; then
+  echo "Docker Compose v2 is required. Install or enable the Docker Compose plugin, then run bash run.sh again."
+  exit 1
+fi
+
+if [[ -n "${CODESPACE_NAME:-}" ]]; then
+  HOST_ID=codespace
+else
+  HOST_ID=$(hostname 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//' | cut -c1-40)
+  if [[ ${#HOST_ID} -lt 3 ]]; then
+    HOST_ID=this-machine
+  fi
+fi
+
+mkdir -p logs
 
 # ---------- 1. settings (.env) ----------
 if [ ! -f .env ]; then
@@ -55,13 +77,29 @@ curl -fsS http://localhost:8000/api/health >/dev/null 2>&1 || { echo "Backend di
 
 # ---------- 4. admin account + this machine ----------
 ADMIN_MSG=$(docker compose exec -T backend python -m api.bootstrap admin | tail -1 | tr -d '\r')
-KEY=$(docker compose exec -T backend python -m api.bootstrap host codespace | tail -1 | tr -d '\r\n')
+KEY=$(docker compose exec -T backend python -m api.bootstrap host "$HOST_ID" | tail -1 | tr -d '\r\n')
 
 # ---------- 5. monitoring agent for this machine (runs in the background) ----------
 python3 -c "import psutil, requests" 2>/dev/null || python3 -m pip install -q --user psutil requests
-pkill -f "agent/agent.py" 2>/dev/null || true
-nohup python3 agent/agent.py --server http://localhost:3000 --api-key "$KEY" \
-      --watch-log logs/backend.log > logs/agent.log 2>&1 &
+for pid in $(pgrep -f '[a]gent/agent.py' 2>/dev/null || true); do
+  kill "$pid" 2>/dev/null || true
+done
+AGENT_AS_ROOT=0
+if [[ "$(uname -s)" == "Linux" && -z "${CODESPACE_NAME:-}" &&
+      -e /var/log/auth.log && ! -r /var/log/auth.log ]]; then
+  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    AGENT_AS_ROOT=1
+  else
+    echo "[run] /var/log/auth.log is unreadable; grant access or configure passwordless sudo to monitor auth logs."
+  fi
+fi
+if [[ "$AGENT_AS_ROOT" == 1 ]]; then
+  nohup sudo -n python3 agent/agent.py --server http://localhost:3000 --api-key "$KEY" \
+        --watch-log logs/backend.log > logs/agent.log 2>&1 &
+else
+  nohup python3 agent/agent.py --server http://localhost:3000 --api-key "$KEY" \
+        --watch-log logs/backend.log > logs/agent.log 2>&1 &
+fi
 sleep 3
 
 # ---------- 6. make the dashboard reachable from other devices (Codespaces) ----------
@@ -79,6 +117,7 @@ cat <<INFO
   EVERYTHING IS RUNNING
 =====================================================================
   Dashboard ........ $(url 3000)
+  Host ............. ${HOST_ID}
 $(if [[ "$ADMIN_MSG" == *"already exists"* ]]; then
     echo "      login: the admin account you already created"
   else

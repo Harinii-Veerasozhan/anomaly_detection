@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 
 from . import db, kafka_producer, live
 from .logging_setup import setup_logging
-from .routers import auth, data, hosts, users
+from .routers import auth, data, hosts, logs, users
 from .security import user_from_token
 
 setup_logging()
@@ -67,6 +67,7 @@ async def access_log(request: Request, call_next):
 app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(hosts.router)
+app.include_router(logs.router)
 app.include_router(data.router)
 
 

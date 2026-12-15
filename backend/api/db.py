@@ -60,6 +60,14 @@ def execute(sql: str, params=None) -> int:
         return cur.rowcount
 
 
+def executemany(sql: str, params: list[tuple]) -> int:
+    if not params:
+        return 0
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.executemany(sql, params)
+        return cur.rowcount
+
+
 def audit(user_id: int | None, action: str, details: str = "", ip: str | None = None) -> None:
     execute("INSERT INTO audit_log (user_id, action, details, ip) VALUES (%s, %s, %s, %s)",
             (user_id, action, details, ip))
@@ -70,6 +78,21 @@ MIGRATIONS = [
     "ALTER TABLE hosts ADD COLUMN IF NOT EXISTS cpu_count INTEGER",
     "ALTER TABLE hosts ADD COLUMN IF NOT EXISTS mem_total_gb REAL",
     "ALTER TABLE hosts ADD COLUMN IF NOT EXISTS boot_time TIMESTAMPTZ",
+    "ALTER TABLE hosts ADD COLUMN IF NOT EXISTS inventory JSONB",
+    "ALTER TABLE hosts ADD COLUMN IF NOT EXISTS inventory_at TIMESTAMPTZ",
+    "ALTER TABLE metrics ADD COLUMN IF NOT EXISTS disk_read_kbps REAL",
+    "ALTER TABLE metrics ADD COLUMN IF NOT EXISTS disk_write_kbps REAL",
+    "ALTER TABLE metrics ADD COLUMN IF NOT EXISTS temp_c REAL",
+    "ALTER TABLE metrics ADD COLUMN IF NOT EXISTS battery_percent REAL",
+    """CREATE TABLE IF NOT EXISTS logs (
+        id BIGSERIAL PRIMARY KEY,
+        host_id TEXT NOT NULL REFERENCES hosts(host_id) ON DELETE CASCADE,
+        ts TIMESTAMPTZ NOT NULL,
+        source TEXT,
+        level TEXT,
+        message TEXT
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_logs_host_ts ON logs (host_id, ts DESC)",
 ]
 
 

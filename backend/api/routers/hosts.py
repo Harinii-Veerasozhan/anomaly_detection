@@ -1,13 +1,14 @@
 """Monitored machines and the agent ingest endpoint."""
 from __future__ import annotations
 
+import json
 import logging
 import math
 from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .. import config, db, kafka_producer, live
 from ..security import client_ip, get_current_user, hash_api_key, new_api_key, require_admin
@@ -60,6 +61,11 @@ class MetricRecord(BaseModel):
     process_count: int | None = Field(default=None, ge=0)
     top_process: str | None = Field(default=None, max_length=120)
     top_processes: list[ProcInfo] | None = Field(default=None, max_length=5)
+    cpu_per_core: list[float] | None = None
+    disk_read_kbps: float | None = Field(default=None, ge=0)
+    disk_write_kbps: float | None = Field(default=None, ge=0)
+    temp_c: float | None = None
+    battery_percent: float | None = Field(default=None, ge=0, le=100)
 
 
 class AuthRecord(BaseModel):
@@ -71,12 +77,33 @@ class AuthRecord(BaseModel):
     source: str = Field(default="agent", max_length=32)
 
 
+class LogRecord(BaseModel):
+    kind: Literal["log"]
+    ts: str | None = None
+    source: str = Field(max_length=120)
+    level: Literal["CRITICAL", "ERROR", "WARNING", "DEBUG", "INFO"]
+    message: str = Field(max_length=500)
+
+
 class IngestIn(BaseModel):
     agent_version: str | None = None
     hostname: str | None = Field(default=None, max_length=120)
     os: str | None = Field(default=None, max_length=120)
     system: SystemInfo | None = None
-    records: list[MetricRecord | AuthRecord] = Field(max_length=500)
+    inventory: dict | None = None
+    records: list[MetricRecord | AuthRecord | LogRecord] = Field(max_length=1000)
+
+    @field_validator("inventory")
+    @classmethod
+    def inventory_size_limit(cls, value):
+        if value is not None:
+            try:
+                encoded = json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            except (TypeError, ValueError) as exc:
+                raise ValueError("inventory must contain valid JSON values") from exc
+            if len(encoded) > 200 * 1024:
+                raise ValueError("inventory must not exceed 200 KB")
+        return value
 
 
 @router.get("/hosts")
@@ -104,6 +131,15 @@ def current_host(request: Request, user: dict = Depends(get_current_user)):
         "SELECT host_id FROM hosts WHERE host_id <> 'dashboard' AND last_seen IS NOT NULL "
         "ORDER BY last_seen DESC LIMIT 1")
     return {"host_id": row["host_id"] if row else None, "matched": False, "ip": ip}
+
+
+@router.get("/hosts/{host_id}/inventory")
+def host_inventory(host_id: str, user: dict = Depends(get_current_user)):
+    row = db.query_one(
+        "SELECT host_id, inventory, inventory_at FROM hosts WHERE host_id = %s", (host_id,))
+    if not row:
+        raise HTTPException(404, "Host not found")
+    return row
 
 
 @router.post("/hosts")
@@ -157,6 +193,8 @@ def ingest(body: IngestIn, request: Request, x_api_key: str = Header(default="")
     host_id = host["host_id"]
     received = datetime.now(timezone.utc).isoformat()
     published = 0
+    log_rows = []
+    log_lines = []
     for rec in body.records:
         data = rec.model_dump()
         # The server's clock is used for all detection windows, so machines with a wrong
@@ -164,6 +202,17 @@ def ingest(body: IngestIn, request: Request, x_api_key: str = Header(default="")
         data["agent_ts"] = data.pop("ts", None)
         data["ts"] = received
         data["host_id"] = host_id
+        if rec.kind == "log":
+            line = {
+                "ts": received,
+                "source": rec.source,
+                "level": rec.level,
+                "message": rec.message,
+            }
+            log_rows.append((host_id, received, rec.source, rec.level, rec.message))
+            log_lines.append(line)
+            published += 1
+            continue
         for k, v in list(data.items()):
             if isinstance(v, float) and not math.isfinite(v):
                 data[k] = None
@@ -172,12 +221,20 @@ def ingest(body: IngestIn, request: Request, x_api_key: str = Header(default="")
         # Push straight to open dashboards as well, so the graphs move in real time.
         live.publish({"type": "metric" if rec.kind == "metrics" else "auth", "host_id": host_id, "data": data})
         published += 1
+    if log_rows:
+        db.executemany(
+            "INSERT INTO logs (host_id, ts, source, level, message) VALUES (%s, %s, %s, %s, %s)",
+            log_rows)
+        live.publish({"type": "logs", "host_id": host_id, "lines": log_lines})
     sysinfo = body.system or SystemInfo()
     db.execute(
         """UPDATE hosts SET last_seen = now(), hostname = COALESCE(%s, hostname), os = COALESCE(%s, os),
                   last_ip = %s, cpu_count = COALESCE(%s, cpu_count), mem_total_gb = COALESCE(%s, mem_total_gb),
-                  boot_time = COALESCE(to_timestamp(%s), boot_time)
+                  boot_time = COALESCE(to_timestamp(%s), boot_time),
+                  inventory = COALESCE(%s::jsonb, inventory),
+                  inventory_at = CASE WHEN %s::jsonb IS NULL THEN inventory_at ELSE now() END
            WHERE host_id = %s""",
         (body.hostname, body.os, client_ip(request), sysinfo.cpu_count, sysinfo.mem_total_gb,
-         sysinfo.boot_time, host_id))
+         sysinfo.boot_time, json.dumps(body.inventory, ensure_ascii=False) if body.inventory is not None else None,
+         json.dumps(body.inventory, ensure_ascii=False) if body.inventory is not None else None, host_id))
     return {"ok": True, "host_id": host_id, "published": published}

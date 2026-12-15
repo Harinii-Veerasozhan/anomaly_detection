@@ -67,11 +67,13 @@ class Store:
         with self.cursor() as cur:
             cur.execute(
                 """INSERT INTO metrics (host_id, ts, cpu, mem, disk, net_in, net_out, resp_ms, error_count,
-                                        process_count, top_process)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                        process_count, top_process, disk_read_kbps, disk_write_kbps, temp_c,
+                                        battery_percent)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                 (r["host_id"], r["ts"], r.get("cpu"), r.get("mem"), r.get("disk"), r.get("net_in"),
                  r.get("net_out"), r.get("resp_ms"), r.get("error_count"), r.get("process_count"),
-                 r.get("top_process")))
+                 r.get("top_process"), r.get("disk_read_kbps"), r.get("disk_write_kbps"), r.get("temp_c"),
+                 r.get("battery_percent")))
             cur.execute("UPDATE hosts SET last_seen = GREATEST(COALESCE(last_seen, %s), %s) WHERE host_id = %s",
                         (r["ts"], r["ts"], r["host_id"]))
 
@@ -151,4 +153,5 @@ class Store:
         with self.cursor() as cur:
             cur.execute("DELETE FROM metrics WHERE ts < now() - interval '7 days'")
             cur.execute("DELETE FROM auth_events WHERE ts < now() - interval '30 days'")
+            cur.execute("DELETE FROM logs WHERE ts < now() - interval '2 days'")
         self.commit()

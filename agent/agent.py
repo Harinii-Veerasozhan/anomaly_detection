@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import collections
 import json
+import math
 import os
 import platform
 import re
@@ -33,12 +34,14 @@ import subprocess
 import sys
 import threading
 import time
-import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 import psutil
 import requests
+
+_PSUTIL_UNAVAILABLE = (OSError, psutil.Error, NotImplementedError)
 
 AGENT_VERSION = "1.1.0"
 SYSTEM_INFO = {
@@ -48,6 +51,7 @@ SYSTEM_INFO = {
 }
 MAX_BATCH = 500
 MAX_BUFFER_LINES = 20000
+MAX_LOG_LINES_PER_INTERVAL = 200
 
 # ---------------------------------------------------------------------------
 # Log line parsers (pure functions, unit tested)
@@ -58,6 +62,262 @@ _ACCEPTED_SSH = re.compile(r"Accepted \S+ for (?P<user>\S+) from (?P<ip>[0-9A-Fa
 _PAM_FAIL = re.compile(r"pam_unix\((?P<svc>[\w-]+):auth\): authentication failure;.*?(?:rhost=(?P<ip>\S*))?\s*(?:user=(?P<user>\S+))?\s*$")
 _SU_FAIL = re.compile(r"FAILED (?:SU|su) .*?\(to (?P<target>\S+)\) (?P<user>\S+)")
 _ERROR_LINE = re.compile(r"\b(ERROR|CRITICAL|FATAL|Traceback)\b")
+_LOG_LEVEL_PATTERNS = (
+    (re.compile(r"\b(?:CRITICAL|FATAL)\b", re.IGNORECASE), "CRITICAL"),
+    (re.compile(r"\b(?:ERROR|Traceback)\b", re.IGNORECASE), "ERROR"),
+    (re.compile(r"\bWARN(?:ING)?\b", re.IGNORECASE), "WARNING"),
+    (re.compile(r"\bDEBUG\b", re.IGNORECASE), "DEBUG"),
+)
+_LSPCI_GPU = re.compile(r"\b(?:VGA compatible controller|3D controller|Display controller):", re.IGNORECASE)
+
+
+def detect_level(line: str) -> str:
+    """Classify a real log line without changing its original message."""
+    for pattern, level in _LOG_LEVEL_PATTERNS:
+        if pattern.search(line):
+            return level
+    return "INFO"
+
+
+def parse_lsusb(output: str) -> list[dict]:
+    """Parse `lsusb` output into stable device descriptions."""
+    devices = []
+    pattern = re.compile(
+        r"^Bus\s+(\d+)\s+Device\s+(\d+):\s+ID\s+([0-9a-fA-F]{4}:[0-9a-fA-F]{4})(?:\s+(.*))?$"
+    )
+    for line in output.splitlines():
+        match = pattern.match(line.strip())
+        if match:
+            devices.append({
+                "bus": match.group(1),
+                "device": match.group(2),
+                "id": match.group(3),
+                "description": (match.group(4) or "").strip(),
+            })
+    return devices
+
+
+def parse_lspci(output: str) -> list[str]:
+    """Return display, VGA, and 3D controller lines from `lspci` output."""
+    return [line.strip() for line in output.splitlines() if _LSPCI_GPU.search(line)]
+
+
+def _command_output(command: list[str]) -> str | None:
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def _cpu_model() -> str | None:
+    if platform.system() == "Linux":
+        try:
+            with open("/proc/cpuinfo", encoding="utf-8", errors="replace") as cpuinfo:
+                for line in cpuinfo:
+                    key, separator, value = line.partition(":")
+                    if separator and key.strip().lower() == "model name" and value.strip():
+                        return value.strip()
+        except OSError:
+            pass
+    try:
+        return platform.processor() or None
+    except (OSError, RuntimeError):
+        return None
+
+
+def collect_inventory() -> dict:
+    """Collect optional details about the real machine running this agent."""
+    inventory = {
+        "hostname": None,
+        "os": None,
+        "kernel": None,
+        "architecture": None,
+        "cpu_model": None,
+        "cores_physical": None,
+        "cores_logical": None,
+        "cpu_max_mhz": None,
+        "ram_total_gb": None,
+        "swap_total_gb": None,
+        "disks": [],
+        "network": [],
+        "battery": None,
+        "temperatures": {},
+        "usb_devices": [],
+        "gpus": [],
+        "logged_in_users": [],
+        "listening_services": [],
+        "docker_containers": [],
+        "boot_time": None,
+    }
+
+    try:
+        inventory["hostname"] = socket.gethostname() or None
+    except OSError:
+        pass
+    try:
+        if platform.system() == "Linux" and hasattr(platform, "freedesktop_os_release"):
+            inventory["os"] = platform.freedesktop_os_release().get("PRETTY_NAME") or None
+        else:
+            inventory["os"] = platform.platform() or None
+    except (OSError, AttributeError):
+        inventory["os"] = platform.system() or None
+    try:
+        inventory["kernel"] = platform.release() or None
+        inventory["architecture"] = platform.machine() or None
+    except OSError:
+        pass
+    inventory["cpu_model"] = _cpu_model()
+
+    for name, logical in (("cores_physical", False), ("cores_logical", True)):
+        try:
+            inventory[name] = psutil.cpu_count(logical=logical)
+        except _PSUTIL_UNAVAILABLE:
+            pass
+    try:
+        frequency = psutil.cpu_freq()
+        if frequency and frequency.max and math.isfinite(frequency.max):
+            inventory["cpu_max_mhz"] = round(frequency.max, 1)
+    except _PSUTIL_UNAVAILABLE + (AttributeError,):
+        pass
+    try:
+        inventory["ram_total_gb"] = round(psutil.virtual_memory().total / 1024**3, 2)
+    except _PSUTIL_UNAVAILABLE:
+        pass
+    try:
+        inventory["swap_total_gb"] = round(psutil.swap_memory().total / 1024**3, 2)
+    except _PSUTIL_UNAVAILABLE:
+        pass
+    try:
+        partitions = psutil.disk_partitions(all=False)
+    except _PSUTIL_UNAVAILABLE:
+        partitions = []
+    for partition in partitions:
+        try:
+            usage = psutil.disk_usage(partition.mountpoint)
+        except _PSUTIL_UNAVAILABLE:
+            continue
+        inventory["disks"].append({
+            "device": partition.device,
+            "mountpoint": partition.mountpoint,
+            "fstype": partition.fstype,
+            "total_gb": round(usage.total / 1024**3, 2),
+            "used_percent": round(usage.percent, 1),
+        })
+
+    try:
+        interfaces = psutil.net_if_addrs()
+        interface_stats = psutil.net_if_stats()
+    except _PSUTIL_UNAVAILABLE:
+        interfaces, interface_stats = {}, {}
+    if not isinstance(interfaces, dict):
+        interfaces = {}
+    if not isinstance(interface_stats, dict):
+        interface_stats = {}
+    for name, stats in interface_stats.items():
+        if name == "lo":
+            continue
+        addresses = interfaces.get(name, [])
+        ipv4 = next((address.address for address in addresses if address.family == socket.AF_INET), None)
+        mac_families = {getattr(psutil, "AF_LINK", object()), getattr(socket, "AF_PACKET", object())}
+        mac = next((address.address for address in addresses if address.family in mac_families), None)
+        inventory["network"].append({
+            "name": name,
+            "is_up": bool(stats.isup),
+            "speed_mbps": stats.speed or None,
+            "ipv4": ipv4,
+            "mac": mac,
+        })
+
+    try:
+        battery = psutil.sensors_battery()
+        if battery is not None:
+            inventory["battery"] = {
+                "percent": round(battery.percent, 1)
+                if battery.percent is not None and math.isfinite(battery.percent) else None,
+                "plugged": battery.power_plugged,
+            }
+    except _PSUTIL_UNAVAILABLE + (AttributeError,):
+        pass
+    try:
+        temperatures = psutil.sensors_temperatures()
+    except _PSUTIL_UNAVAILABLE + (AttributeError,):
+        temperatures = {}
+    if not isinstance(temperatures, dict):
+        temperatures = {}
+    for sensor, readings in temperatures.items():
+        current = [reading.current for reading in readings
+                   if reading.current is not None and math.isfinite(reading.current)]
+        if current:
+            inventory["temperatures"][sensor] = round(max(current), 1)
+
+    if platform.system() == "Linux":
+        if shutil.which("lsusb"):
+            usb_output = _command_output(["lsusb"])
+            if usb_output is not None:
+                inventory["usb_devices"] = parse_lsusb(usb_output)
+        if not inventory["usb_devices"]:
+            try:
+                for product in Path("/sys/bus/usb/devices").glob("*/product"):
+                    try:
+                        value = product.read_text(encoding="utf-8", errors="replace").strip()
+                    except OSError:
+                        continue
+                    if value:
+                        inventory["usb_devices"].append(value)
+            except OSError:
+                pass
+
+    if shutil.which("lspci"):
+        lspci_output = _command_output(["lspci"])
+        if lspci_output is not None:
+            inventory["gpus"].extend(parse_lspci(lspci_output))
+    if shutil.which("nvidia-smi"):
+        nvidia_output = _command_output(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"])
+        if nvidia_output is not None:
+            inventory["gpus"].extend(line.strip() for line in nvidia_output.splitlines() if line.strip())
+    inventory["gpus"] = list(dict.fromkeys(inventory["gpus"]))
+
+    try:
+        for user in psutil.users():
+            inventory["logged_in_users"].append({
+                "name": user.name,
+                "terminal": user.terminal,
+                "host": user.host,
+                "started": user.started,
+            })
+    except _PSUTIL_UNAVAILABLE:
+        pass
+    try:
+        connections = psutil.net_connections(kind="inet")
+    except _PSUTIL_UNAVAILABLE:
+        connections = []
+    for connection in connections:
+        if connection.status != psutil.CONN_LISTEN or len(inventory["listening_services"]) >= 30:
+            continue
+        try:
+            port = connection.laddr.port
+        except AttributeError:
+            continue
+        process_name = None
+        if connection.pid:
+            try:
+                process_name = psutil.Process(connection.pid).name()
+            except _PSUTIL_UNAVAILABLE:
+                pass
+        inventory["listening_services"].append({"port": port, "process": process_name})
+
+    if shutil.which("docker"):
+        docker_output = _command_output(["docker", "ps", "--format", "{{.Names}}"])
+        if docker_output is not None:
+            inventory["docker_containers"] = [
+                line.strip() for line in docker_output.splitlines() if line.strip()
+            ][:30]
+    try:
+        inventory["boot_time"] = psutil.boot_time()
+    except _PSUTIL_UNAVAILABLE:
+        pass
+    return inventory
 
 
 def parse_linux_auth_line(line: str) -> dict | None:
@@ -149,7 +409,9 @@ class FileTailer:
         self.inode = (st.st_dev, st.st_ino)
         self.pos = 0 if from_start else st.st_size
 
-    def read_new_lines(self) -> list[str]:
+    def read_new_lines(self, max_lines: int | None = None) -> list[str]:
+        if max_lines is not None and max_lines <= 0:
+            return []
         try:
             st = os.stat(self.path)
         except OSError:
@@ -164,10 +426,109 @@ class FileTailer:
             with open(self.path, "r", encoding="utf-8", errors="replace") as fh:
                 fh.seek(self.pos)
                 data = fh.read(5_000_000)
+                lines = data.splitlines(keepends=True)
+                if max_lines is not None and len(lines) > max_lines:
+                    data = "".join(lines[:max_lines])
+                    fh.seek(self.pos)
+                    fh.read(len(data))
                 self.pos = fh.tell()
         except OSError:
             return []
         return data.splitlines()
+
+
+class LogCollector:
+    """Collects newly written system, watched-file, journal, and container logs."""
+
+    def __init__(self, watch_logs: list[str]):
+        paths = list(dict.fromkeys(watch_logs))
+        if platform.system() == "Linux":
+            paths.extend(path for path in ("/var/log/syslog", "/var/log/messages") if path not in paths)
+        self.tailers = [(path, FileTailer(path)) for path in paths]
+        self.journal_cursor = None
+        self.journal_available = platform.system() == "Linux" and shutil.which("journalctl") is not None
+        self.journal_fallback_since = time.time()
+        self.docker_available = shutil.which("docker") is not None
+        self.last_docker_check = time.time()
+        if self.journal_available:
+            self.journal_cursor = self._initialize_journal_cursor()
+
+    @staticmethod
+    def _initialize_journal_cursor() -> str | None:
+        output = _command_output(["journalctl", "-n", "0", "--show-cursor"])
+        if output is None:
+            return None
+        match = re.search(r"^-- cursor: (.+)$", output, re.MULTILINE)
+        return match.group(1).strip() if match else None
+
+    @staticmethod
+    def _log_record(source: str, line: str) -> dict:
+        return {
+            "kind": "log",
+            "ts": now_iso(),
+            "source": source[:120],
+            "level": detect_level(line),
+            "message": line[:500],
+        }
+
+    def poll(self) -> list[dict]:
+        records = []
+        for index, (path, tailer) in enumerate(self.tailers):
+            remaining = MAX_LOG_LINES_PER_INTERVAL - len(records)
+            sources_left = len(self.tailers) - index
+            allocation = max(1, (remaining + sources_left - 1) // sources_left)
+            for line in tailer.read_new_lines(max_lines=allocation):
+                records.append(self._log_record(Path(path).name, line))
+                if len(records) >= MAX_LOG_LINES_PER_INTERVAL:
+                    return records
+
+        if self.journal_available:
+            fallback_query = self.journal_cursor is None
+            if self.journal_cursor is None:
+                since = self.journal_fallback_since
+                command = [
+                    "journalctl", "--since", f"@{since}", "-o", "short-iso",
+                    "--no-pager", "-n", str(MAX_LOG_LINES_PER_INTERVAL - len(records)), "--show-cursor",
+                ]
+            else:
+                command = [
+                    "journalctl", f"--after-cursor={self.journal_cursor}", "-o", "short-iso",
+                    "--no-pager", "-n", str(MAX_LOG_LINES_PER_INTERVAL - len(records)), "--show-cursor",
+                ]
+            output = _command_output(command)
+            if output is not None:
+                if fallback_query:
+                    self.journal_fallback_since = time.time()
+                cursor = re.search(r"^-- cursor: (.+)$", output, re.MULTILINE)
+                if cursor:
+                    self.journal_cursor = cursor.group(1).strip()
+                for line in output.splitlines():
+                    if line.startswith("-- cursor:") or line == "-- No entries --":
+                        continue
+                    records.append(self._log_record("journal", line))
+                    if len(records) >= MAX_LOG_LINES_PER_INTERVAL:
+                        return records
+
+        if self.docker_available and len(records) < MAX_LOG_LINES_PER_INTERVAL:
+            since = self.last_docker_check
+            self.last_docker_check = time.time()
+            containers_output = _command_output(["docker", "ps", "--format", "{{.Names}}"])
+            if containers_output is not None:
+                for container in (line.strip() for line in containers_output.splitlines() if line.strip()):
+                    remaining = MAX_LOG_LINES_PER_INTERVAL - len(records)
+                    if remaining <= 0:
+                        break
+                    output = _command_output([
+                        "docker", "logs", "--since", str(since), "--timestamps",
+                        "--tail", str(min(50, remaining)), container,
+                    ])
+                    if output is None:
+                        continue
+                    for line in output.splitlines()[-50:]:
+                        records.append(self._log_record(f"docker:{container}", line))
+                        if len(records) >= MAX_LOG_LINES_PER_INTERVAL:
+                            break
+        return records
 
 
 class LinuxAuthSource:
@@ -330,6 +691,10 @@ class MetricCollector:
         self.disk_path = "C:\\" if platform.system() == "Windows" else "/"
         psutil.cpu_percent(None)  # first call primes the counter
         self.last_net = psutil.net_io_counters()
+        try:
+            self.last_disk_io = psutil.disk_io_counters()
+        except _PSUTIL_UNAVAILABLE:
+            self.last_disk_io = None
         self.last_time = time.time()
         self.procs: dict[int, psutil.Process] = {}
 
@@ -372,6 +737,33 @@ class MetricCollector:
             return 5000.0  # unreachable or timed out: report as a 5 s response
         return round((time.perf_counter() - start) * 1000, 1)
 
+    @staticmethod
+    def _cpu_temperature() -> float | None:
+        try:
+            sensors = psutil.sensors_temperatures()
+        except _PSUTIL_UNAVAILABLE + (AttributeError,):
+            return None
+        if not isinstance(sensors, dict):
+            return None
+        readings = [
+            reading.current
+            for name, entries in sensors.items()
+            for reading in entries
+            if re.search(r"cpu|core|package", f"{name} {reading.label}", re.IGNORECASE)
+            and reading.current is not None
+            and math.isfinite(reading.current)
+        ]
+        return round(max(readings), 1) if readings else None
+
+    @staticmethod
+    def _battery_percent() -> float | None:
+        try:
+            battery = psutil.sensors_battery()
+        except _PSUTIL_UNAVAILABLE + (AttributeError,):
+            return None
+        return (round(battery.percent, 1)
+                if battery and battery.percent is not None and math.isfinite(battery.percent) else None)
+
     def collect(self) -> dict:
         now = time.time()
         net = psutil.net_io_counters()
@@ -379,14 +771,32 @@ class MetricCollector:
         net_in = (net.bytes_recv - self.last_net.bytes_recv) / 1024 / elapsed
         net_out = (net.bytes_sent - self.last_net.bytes_sent) / 1024 / elapsed
         self.last_net, self.last_time = net, now
+        try:
+            disk_io = psutil.disk_io_counters()
+        except _PSUTIL_UNAVAILABLE:
+            disk_io = None
+        disk_read_kbps = disk_write_kbps = None
+        if disk_io is not None and self.last_disk_io is not None:
+            disk_read_kbps = max(0.0, disk_io.read_bytes - self.last_disk_io.read_bytes) / 1024 / elapsed
+            disk_write_kbps = max(0.0, disk_io.write_bytes - self.last_disk_io.write_bytes) / 1024 / elapsed
+        self.last_disk_io = disk_io
         top = self._top_processes()
+        try:
+            cpu_per_core = [round(value, 1) for value in psutil.cpu_percent(percpu=True)]
+        except _PSUTIL_UNAVAILABLE:
+            cpu_per_core = []
         return {
             "kind": "metrics",
             "cpu": round(psutil.cpu_percent(None), 1),
+            "cpu_per_core": cpu_per_core,
             "mem": round(psutil.virtual_memory().percent, 1),
             "disk": round(psutil.disk_usage(self.disk_path).percent, 1),
             "net_in": round(max(net_in, 0.0), 1),
             "net_out": round(max(net_out, 0.0), 1),
+            "disk_read_kbps": round(disk_read_kbps, 1) if disk_read_kbps is not None else None,
+            "disk_write_kbps": round(disk_write_kbps, 1) if disk_write_kbps is not None else None,
+            "temp_c": self._cpu_temperature(),
+            "battery_percent": self._battery_percent(),
             "process_count": len(psutil.pids()),
             "resp_ms": self._response_ms(),
             "top_process": top[0]["name"] if top else None,
@@ -407,8 +817,9 @@ class Sender:
         self.buffer_file = buffer_file
         self.lock = threading.Lock()
         self.warned = False
+        self.pending_inventory = None
 
-    def _post(self, records: list[dict]) -> bool:
+    def _post(self, records: list[dict], inventory: dict | None = None) -> bool:
         body = {
             "agent_version": AGENT_VERSION,
             "hostname": socket.gethostname(),
@@ -416,6 +827,8 @@ class Sender:
             "system": SYSTEM_INFO,
             "records": records,
         }
+        if inventory is not None:
+            body["inventory"] = inventory
         try:
             r = self.session.post(self.url, json=body, timeout=10, allow_redirects=False)
         except requests.RequestException as exc:
@@ -468,10 +881,13 @@ class Sender:
         if sent:
             print(f"[agent] re-sent {sent} buffered records")
 
-    def send(self, records: list[dict]) -> None:
+    def send(self, records: list[dict], inventory: dict | None = None) -> None:
         if not records:
             return
-        if self._post(records):
+        if inventory is not None:
+            self.pending_inventory = inventory
+        if self._post(records, self.pending_inventory):
+            self.pending_inventory = None
             self._flush_buffer()
         else:
             self._buffer(records)
@@ -505,6 +921,8 @@ def main() -> None:
     check_url = None if args.no_check_url else (args.check_url or args.server.rstrip("/") + "/api/health")
     collector = MetricCollector(check_url)
     errors = ErrorCounter(args.watch_log, use_journal=not args.no_journal_errors)
+    log_collector = LogCollector(args.watch_log)
+    last_inventory_sent = 0.0
     auth = None
     if not args.no_auth:
         system = platform.system()
@@ -531,11 +949,16 @@ def main() -> None:
             metric["error_count"] = errors.count_last_minute()
             metric["ts"] = now_iso()
             records.append(metric)
+            records.extend(log_collector.poll())
             if auth:
                 for ev in auth.poll():
                     ev.update({"kind": "auth", "ts": now_iso()})
                     records.append(ev)
-            sender.send(records)
+            inventory = None
+            if started - last_inventory_sent >= 60:
+                inventory = collect_inventory()
+                last_inventory_sent = started
+            sender.send(records, inventory=inventory)
             logins = sum(1 for r in records if r["kind"] == "auth")
             print(f"[agent] {datetime.now():%H:%M:%S} cpu={metric['cpu']}% mem={metric['mem']}% "
                   f"disk={metric['disk']}% resp={metric['resp_ms']}ms errors/min={metric['error_count']} "

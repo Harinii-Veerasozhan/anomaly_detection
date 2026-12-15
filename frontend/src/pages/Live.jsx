@@ -92,11 +92,12 @@ export default function Live() {
   const { hostId: routeHost } = useParams();
   const navigate = useNavigate();
   const { isAdmin } = useAuth();
-  const { series, latest, seed, active, version, bump } = useLive();
+  const { series, latest, seed, active, version, bump, logLines, seedLogs } = useLive();
   const now = useNow();
   const [current, setCurrent] = useState(null);       // what /hosts/current said
   const [showAdd, setShowAdd] = useState(false);
   const [visible, setVisible] = useState({ cpu: true, mem: true, disk: true });
+  const [inventoryRecord, setInventoryRecord] = useState(null);
 
   const hostsQ = usePoll(() => api("/hosts"), 10000, [version]);
   const settingsQ = usePoll(() => api("/settings"), 60000);
@@ -123,8 +124,36 @@ export default function Live() {
     api(`/metrics/${selected}?minutes=10`).then((rows) => seed(selected, rows)).catch(() => {});
   }, [selected, seed]);
 
+  useEffect(() => {
+    if (!selected) return undefined;
+    let cancelled = false;
+    setInventoryRecord(null);
+    const fetchInventory = () => {
+      api(`/hosts/${encodeURIComponent(selected)}/inventory`)
+        .then((record) => !cancelled && setInventoryRecord(record))
+        .catch(() => !cancelled && setInventoryRecord(null));
+    };
+    const fetchLogs = () => {
+      api(`/logs?host_id=${encodeURIComponent(selected)}&limit=100`)
+        .then((rows) => !cancelled && seedLogs(selected, rows))
+        .catch(() => {});
+    };
+    fetchLogs();
+    fetchInventory();
+    const refresh = setInterval(() => {
+      fetchLogs();
+      fetchInventory();
+    }, 60000);
+    return () => {
+      cancelled = true;
+      clearInterval(refresh);
+    };
+  }, [selected, seedLogs]);
+
   const points = series[selected] || [];
   const last = latest[selected];
+  const hostLogs = logLines[selected] || [];
+  const inventory = inventoryRecord?.inventory;
   const lastT = points.length ? points[points.length - 1].t : null;
   const stale = !lastT || now - lastT > OFFLINE_MS;
   const chart = useMemo(() => points.map((p) => ({ ...p, time: clock(p.t) })), [points]);
@@ -327,6 +356,56 @@ export default function Live() {
                   <span className="proc-val">{p.cpu.toFixed(1)}%</span>
                 </div>
               ))}
+            </section>
+
+            <section className="card">
+              <div className="card-head">
+                <h2>System inventory</h2>
+                <span className="tiny muted">
+                  {inventoryRecord?.inventory_at ? `Updated ${ago(inventoryRecord.inventory_at)}` : "Waiting for inventory"}
+                </span>
+              </div>
+              {!inventory ? <div className="empty">Inventory will appear with the agent's next update.</div> : (
+                <>
+                  <dl className="inventory-summary">
+                    <dt>Operating system</dt><dd>{inventory.os || "Unavailable"}</dd>
+                    <dt>Kernel · architecture</dt><dd>{[inventory.kernel, inventory.architecture].filter(Boolean).join(" · ") || "Unavailable"}</dd>
+                    <dt>Processor</dt><dd>{inventory.cpu_model || "Unavailable"}</dd>
+                    <dt>CPU cores</dt><dd>
+                      {inventory.cores_physical != null || inventory.cores_logical != null
+                        ? `${inventory.cores_physical ?? "?"} physical · ${inventory.cores_logical ?? "?"} logical`
+                        : "Unavailable"}
+                    </dd>
+                    <dt>Memory</dt><dd>{inventory.ram_total_gb != null ? `${inventory.ram_total_gb} GB RAM` : "Unavailable"}
+                      {inventory.swap_total_gb != null && ` · ${inventory.swap_total_gb} GB swap`}</dd>
+                    <dt>Disks · interfaces</dt><dd>{(inventory.disks || []).length} · {(inventory.network || []).length}</dd>
+                  </dl>
+                  <details className="inventory-details">
+                    <summary>Full machine details</summary>
+                    <pre className="inventory-json">{JSON.stringify(inventory, null, 2)}</pre>
+                  </details>
+                </>
+              )}
+            </section>
+
+            <section className="card">
+              <div className="card-head">
+                <h2>Live system logs</h2>
+                <span className="tiny muted">{hostLogs.length} recent · newest first</span>
+              </div>
+              <div className="log-feed">
+                {hostLogs.length === 0 ? <div className="empty">Waiting for real log lines from this machine.</div>
+                  : hostLogs.slice(0, 100).map((line, index) => (
+                    <div className="log-row" key={`${line.ts}-${line.source}-${index}`}>
+                      <div className="log-meta">
+                        <span className={`badge log-level-${(line.level || "info").toLowerCase()}`}>{line.level}</span>
+                        <span className="log-source">{line.source}</span>
+                        <time>{line.ts ? new Date(line.ts).toLocaleTimeString() : ""}</time>
+                      </div>
+                      <div className="log-message">{line.message}</div>
+                    </div>
+                  ))}
+              </div>
             </section>
 
           </aside>

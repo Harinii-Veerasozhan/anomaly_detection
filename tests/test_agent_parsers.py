@@ -1,4 +1,17 @@
-from agent import is_error_line, parse_linux_auth_line, parse_windows_events
+import socket
+
+import agent as agent_module
+from agent import (
+    collect_inventory,
+    detect_level,
+    FileTailer,
+    LogCollector,
+    is_error_line,
+    parse_linux_auth_line,
+    parse_lsusb,
+    parse_lspci,
+    parse_windows_events,
+)
 
 
 def test_ssh_failed_password():
@@ -58,3 +71,63 @@ def test_error_lines():
     assert is_error_line("2026-12-13 10:00:00 ERROR backend: boom")
     assert is_error_line("Traceback (most recent call last):")
     assert not is_error_line("2026-12-13 10:00:00 INFO backend: GET /api/health -> 200")
+
+
+def test_parse_lsusb():
+    devices = parse_lsusb(
+        "Bus 001 Device 004: ID 046d:c534 Logitech, Inc. Unifying Receiver\n"
+        "Bus 002 Device 001: ID 1d6b:0003 Linux Foundation 3.0 root hub\n"
+        "not an lsusb line"
+    )
+    assert devices == [
+        {"bus": "001", "device": "004", "id": "046d:c534", "description": "Logitech, Inc. Unifying Receiver"},
+        {"bus": "002", "device": "001", "id": "1d6b:0003", "description": "Linux Foundation 3.0 root hub"},
+    ]
+
+
+def test_parse_lspci():
+    output = (
+        "00:02.0 VGA compatible controller: Intel Corporation UHD Graphics\n"
+        "01:00.0 3D controller: NVIDIA Corporation Device 2684\n"
+        "02:00.0 Ethernet controller: Intel Corporation"
+    )
+    assert parse_lspci(output) == [
+        "00:02.0 VGA compatible controller: Intel Corporation UHD Graphics",
+        "01:00.0 3D controller: NVIDIA Corporation Device 2684",
+    ]
+
+
+def test_detect_level_precedence():
+    assert detect_level("fatal error: service stopped") == "CRITICAL"
+    assert detect_level("Traceback (most recent call last)") == "ERROR"
+    assert detect_level("WARNING: retrying") == "WARNING"
+    assert detect_level("debug: detail") == "DEBUG"
+    assert detect_level("service ready") == "INFO"
+
+
+def test_file_tailer_line_limit_keeps_backlog(tmp_path):
+    log_path = tmp_path / "machine.log"
+    log_path.write_text("first\nsecond\nthird\n")
+    tailer = FileTailer(str(log_path), from_start=True)
+    assert tailer.read_new_lines(max_lines=2) == ["first", "second"]
+    assert tailer.read_new_lines() == ["third"]
+
+
+def test_log_collector_caps_each_batch_at_200_and_keeps_backlog(tmp_path, monkeypatch):
+    log_path = tmp_path / "machine.log"
+    log_path.write_text("")
+    monkeypatch.setattr(agent_module.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(agent_module.shutil, "which", lambda _: None)
+    collector = LogCollector([str(log_path)])
+    log_path.write_text("".join(f"line {number}\n" for number in range(205)))
+    first_batch = collector.poll()
+    second_batch = collector.poll()
+    assert len(first_batch) == 200
+    assert len(second_batch) == 5
+
+
+def test_collect_inventory_has_hostname_and_ram(monkeypatch):
+    monkeypatch.setattr(agent_module.shutil, "which", lambda _: None)
+    inventory = collect_inventory()
+    assert inventory["hostname"] == socket.gethostname()
+    assert inventory["ram_total_gb"] > 0

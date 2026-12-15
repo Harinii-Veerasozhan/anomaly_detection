@@ -53,7 +53,8 @@ def overview(user: dict = Depends(get_current_user)):
 @router.get("/metrics/{host_id}")
 def metrics(host_id: str, minutes: int = Query(30, ge=1, le=1440), user: dict = Depends(get_current_user)):
     return db.query(
-        """SELECT ts, cpu, mem, disk, net_in, net_out, resp_ms, error_count, process_count, top_process
+        """SELECT ts, cpu, mem, disk, net_in, net_out, resp_ms, error_count, process_count, top_process,
+                  disk_read_kbps, disk_write_kbps, temp_c, battery_percent
            FROM metrics WHERE host_id = %s AND ts > now() - make_interval(mins => %s)
            ORDER BY ts LIMIT 5000""", (host_id, minutes))
 

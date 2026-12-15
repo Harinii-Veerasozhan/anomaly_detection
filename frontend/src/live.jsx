@@ -55,6 +55,17 @@ function trim(points, now) {
   return i ? points.slice(i) : points;
 }
 
+function mergeLogs(existing, incoming) {
+  const merged = new Map();
+  for (const line of [...incoming, ...existing]) {
+    const key = `${line.ts}|${line.source}|${line.level}|${line.message}`;
+    if (!merged.has(key)) merged.set(key, line);
+  }
+  return [...merged.values()]
+    .sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime())
+    .slice(0, 200);
+}
+
 export function LiveProvider({ children }) {
   const [version, setVersion] = useState(0);
   const [active, setActive] = useState([]);
@@ -62,6 +73,7 @@ export function LiveProvider({ children }) {
   const [series, setSeries] = useState({});   // host -> [{t, cpu, mem, ...}]
   const [latest, setLatest] = useState({});   // host -> last reading (incl. top_processes)
   const [logins, setLogins] = useState([]);   // most recent login attempts, newest first
+  const [logLines, setLogLines] = useState({}); // host -> newest real log lines
   const wsRef = useRef(null);
 
   // Unresolved alerts (bell, red bar, alert feed). Reloaded whenever an alert changes.
@@ -95,6 +107,12 @@ export function LiveProvider({ children }) {
   }, []);
 
   const seedLogins = useCallback((rows) => setLogins(rows.slice(0, 50)), []);
+  const seedLogs = useCallback((hostId, rows) => {
+    setLogLines((current) => ({
+      ...current,
+      [hostId]: mergeLogs(current[hostId] || [], rows),
+    }));
+  }, []);
 
   useEffect(() => {
     let stopped = false;
@@ -128,6 +146,13 @@ export function LiveProvider({ children }) {
       setLogins((rows) => [{ ...msg.data, host_id: msg.host_id, id: `${msg.data.ts}-${Math.random()}` }, ...rows].slice(0, 50));
     };
 
+    const onLogs = (msg) => {
+      setLogLines((current) => ({
+        ...current,
+        [msg.host_id]: mergeLogs(current[msg.host_id] || [], [...(msg.lines || [])].reverse()),
+      }));
+    };
+
     const connect = () => {
       const ws = new WebSocket(wsUrl());
       wsRef.current = ws;
@@ -145,6 +170,7 @@ export function LiveProvider({ children }) {
         if (msg.type === "alert") onAlert(msg);
         else if (msg.type === "metric") onMetric(msg);
         else if (msg.type === "auth") onAuth(msg);
+        else if (msg.type === "logs") onLogs(msg);
       };
       ws.onclose = (ev) => {
         setConnected(false);
@@ -166,7 +192,9 @@ export function LiveProvider({ children }) {
   const bump = () => setVersion((v) => v + 1);
 
   return (
-    <LiveContext.Provider value={{ version, active, connected, bump, series, latest, logins, seed, seedLogins }}>
+    <LiveContext.Provider value={{
+      version, active, connected, bump, series, latest, logins, logLines, seed, seedLogins, seedLogs,
+    }}>
       {children}
     </LiveContext.Provider>
   );
