@@ -1,16 +1,14 @@
 import React from "react";
 import { api } from "../api.js";
-import { useAuth } from "../auth.jsx";
 import { useLive } from "../live.jsx";
 import { Card, Empty } from "../components/ui.jsx";
 import { fmtDateTime, usePoll } from "../util.js";
 
 export default function Remediation() {
-  const { isAdmin } = useAuth();
   const { version } = useLive();
   const actions = usePoll(() => api("/remediation"), 15000, [version]);
   const blocked = usePoll(() => api("/blocked"), 15000, [version]);
-  const sms = usePoll(() => (isAdmin ? api("/notifications") : Promise.resolve([])), 15000, [version]);
+  const sms = usePoll(() => api("/notifications"), 15000, [version]);
 
   return (
     <div className="page">
@@ -39,24 +37,22 @@ export default function Remediation() {
           </table>
         )}
       </Card>
-      {isAdmin && (
-        <Card title="SMS log">
-          {!sms.data?.length ? <Empty>No SMS yet. One is sent for every HIGH alert to admins with SMS switched on.</Empty> : (
-            <table className="table">
-              <thead><tr><th>Time</th><th>To</th><th>Mode</th><th>Message</th><th>Result</th></tr></thead>
-              <tbody>{sms.data.map((n) => (
-                <tr key={n.id}>
-                  <td className="nowrap">{fmtDateTime(n.sent_at)}</td>
-                  <td>{n.user_name || "-"}<div className="tiny muted">{n.phone || ""}</div></td>
-                  <td>{n.mode === "simulated" ? "simulated SMS" : n.mode}</td>
-                  <td className="explain">{n.message}</td>
-                  <td>{n.success ? <span className="text-ok">sent</span> : <span className="text-high" title={n.error}>failed: {n.error}</span>}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-          )}
-        </Card>
-      )}
+      <Card title="SMS log">
+        {!sms.data?.length ? <Empty>No SMS yet. One is sent for every HIGH alert to users with SMS switched on.</Empty> : (
+          <table className="table">
+            <thead><tr><th>Time</th><th>To</th><th>Mode</th><th>Message</th><th>Result</th></tr></thead>
+            <tbody>{sms.data.map((n) => (
+              <tr key={n.id}>
+                <td className="nowrap">{fmtDateTime(n.sent_at)}</td>
+                <td>{n.user_name || "-"}<div className="tiny muted">{n.phone || ""}</div></td>
+                <td>{n.mode === "simulated" ? "simulated SMS" : n.mode}</td>
+                <td className="explain">{n.message}</td>
+                <td>{n.success ? <span className="text-ok">sent</span> : <span className="text-high" title={n.error}>failed: {n.error}</span>}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        )}
+      </Card>
     </div>
   );
 }

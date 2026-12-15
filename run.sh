@@ -3,7 +3,7 @@
 #  ONE COMMAND to run the whole project:      bash run.sh
 #
 #  Starts Kafka, PostgreSQL, the backend API, the detector, the SMS
-#  notifier, the dashboard, Kafka UI and Adminer, creates the admin
+#  notifier, the dashboard, Kafka UI and Adminer, creates the bootstrap
 #  account and starts the monitoring agent for this machine.
 #  Stop everything with:                       bash stop.sh
 # =====================================================================
@@ -43,7 +43,12 @@ if [ ! -f .env ]; then
   sed -i "s/change_me_db_password/${DB_PW}/g; s/change_me_to_a_long_random_string/${JWT}/" .env
   say "Created .env with a random database password and secret"
 fi
-grep -q '^ADMIN_EMAIL=' .env || printf '\n# Dashboard admin, created automatically by run.sh\nADMIN_EMAIL=admin@demo.com\nADMIN_PASSWORD=admin12345\nADMIN_NAME=Administrator\nADMIN_PHONE=\n' >> .env
+if ! grep -q '^ADMIN_EMAIL=' .env; then
+  printf '\n# Bootstrap dashboard account, created automatically by run.sh\nADMIN_EMAIL=admin@demo.com\n' >> .env
+fi
+if ! grep -q '^ADMIN_PASSWORD=' .env; then printf 'ADMIN_PASSWORD=admin\n' >> .env; fi
+if ! grep -q '^ADMIN_NAME=' .env; then printf 'ADMIN_NAME=Administrator\n' >> .env; fi
+if ! grep -q '^ADMIN_PHONE=' .env; then printf 'ADMIN_PHONE=\n' >> .env; fi
 set -a; . ./.env; set +a
 
 # ---------- 2. Python packages for the Docker images ----------
@@ -75,7 +80,7 @@ done
 echo
 curl -fsS http://localhost:8000/api/health >/dev/null 2>&1 || { echo "Backend did not start: docker compose logs backend --tail 40"; exit 1; }
 
-# ---------- 4. admin account + this machine ----------
+# ---------- 4. bootstrap account + this machine ----------
 ADMIN_MSG=$(docker compose exec -T backend python -m api.bootstrap admin | tail -1 | tr -d '\r')
 KEY=$(docker compose exec -T backend python -m api.bootstrap host "$HOST_ID" | tail -1 | tr -d '\r\n')
 
@@ -119,7 +124,7 @@ cat <<INFO
   Dashboard ........ $(url 3000)
   Host ............. ${HOST_ID}
 $(if [[ "$ADMIN_MSG" == *"already exists"* ]]; then
-    echo "      login: the admin account you already created"
+    echo "      login: the account you already created"
   else
     echo "      login: ${ADMIN_EMAIL}   password: ${ADMIN_PASSWORD}   (change it in My Profile)"
   fi)

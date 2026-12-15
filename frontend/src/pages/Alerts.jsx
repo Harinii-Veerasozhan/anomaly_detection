@@ -2,13 +2,11 @@ import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import { api } from "../api.js";
-import { useAuth } from "../auth.jsx";
 import { useLive } from "../live.jsx";
 import { Card, Empty, ErrorNote, SeverityBadge, StatusBadge } from "../components/ui.jsx";
 import { fmtDateTime, usePoll } from "../util.js";
 
 export default function Alerts() {
-  const { isAdmin } = useAuth();
   const { version, bump } = useLive();
   const [status, setStatus] = useState("active");
   const [severity, setSeverity] = useState("");
@@ -67,7 +65,7 @@ export default function Alerts() {
             <table className="table">
               <thead>
                 <tr><th>Severity</th><th>Host</th><th>Problem</th><th>Explanation</th><th>First / last seen</th>
-                  <th>Repeats</th><th>Status</th><th>SMS</th>{isAdmin && <th>Action</th>}</tr>
+                  <th>Repeats</th><th>Status</th><th>SMS</th><th>Action</th></tr>
               </thead>
               <tbody>
                 {alerts.data.map((a) => (
@@ -83,12 +81,10 @@ export default function Alerts() {
                       {a.ack_by_name && <div className="tiny muted">by {a.resolved_by_name || a.ack_by_name}</div>}
                     </td>
                     <td>{a.sms_sent ? "sent" : "-"}</td>
-                    {isAdmin && (
-                      <td className="nowrap">
-                        {a.status === "open" && <button className="btn btn-small" onClick={() => act(a.id, "ack")}>Acknowledge</button>}
-                        {a.status !== "resolved" && <button className="btn btn-small btn-primary" onClick={() => act(a.id, "resolve")}>Resolve</button>}
-                      </td>
-                    )}
+                    <td className="nowrap">
+                      {a.status === "open" && <button className="btn btn-small" onClick={() => act(a.id, "ack")}>Acknowledge</button>}
+                      {a.status !== "resolved" && <button className="btn btn-small btn-primary" onClick={() => act(a.id, "resolve")}>Resolve</button>}
+                    </td>
                   </tr>
                 ))}
               </tbody>

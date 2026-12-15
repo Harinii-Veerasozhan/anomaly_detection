@@ -23,7 +23,7 @@ class SignupIn(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=120)
     phone: str | None = Field(default=None, max_length=20)
-    password: str = Field(min_length=8, max_length=128)
+    password: str = Field(min_length=4, max_length=128)
     sms_enabled: bool = False
 
 
@@ -51,16 +51,23 @@ def _publish_login(email: str, ip: str, success: bool) -> None:
 
 @router.post("/signup")
 def signup(body: SignupIn, request: Request):
+    if not config.ALLOW_SIGNUP:
+        raise HTTPException(403, "Sign-up is disabled")
     email = body.email.strip().lower()
     if db.query_one("SELECT id FROM users WHERE email = %s", (email,)):
         raise HTTPException(409, "An account with this email already exists")
     user = db.query_one(
-        """INSERT INTO users (name, email, phone, password_hash, role, approved, sms_enabled)
-           VALUES (%s, %s, %s, %s, 'viewer', FALSE, %s) RETURNING id""",
+        """INSERT INTO users (name, email, phone, password_hash, approved, sms_enabled)
+           VALUES (%s, %s, %s, %s, TRUE, %s) RETURNING id""",
         (body.name.strip(), email, (body.phone or "").strip() or None, hash_password(body.password), body.sms_enabled),
     )
     db.audit(user["id"], "signup", email, client_ip(request))
-    return {"message": "Account created. An admin must approve it before you can log in."}
+    return {"message": "Account created. You can log in now."}
+
+
+@router.get("/config")
+def auth_config():
+    return {"allow_signup": config.ALLOW_SIGNUP}
 
 
 @router.post("/login")
@@ -73,14 +80,12 @@ def login(body: LoginIn, request: Request):
         db.audit(user["id"] if user else None, "login_failed", email, ip)
         log.warning("Failed dashboard login for %s from %s", email, ip)
         raise HTTPException(401, "Wrong email or password")
-    if not user["approved"]:
-        raise HTTPException(403, "Your account is waiting for admin approval")
     _publish_login(email, ip, success=True)
     db.execute("UPDATE users SET last_login = now() WHERE id = %s", (user["id"],))
     db.audit(user["id"], "login", email, ip)
     return {
         "token": create_token(user),
-        "user": {k: user[k] for k in ("id", "name", "email", "phone", "role", "sms_enabled")},
+        "user": {k: user[k] for k in ("id", "name", "email", "phone", "sms_enabled")},
     }
 
 

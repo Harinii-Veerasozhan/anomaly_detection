@@ -6,7 +6,6 @@ import {
   XAxis, YAxis,
 } from "recharts";
 import { api } from "../api.js";
-import { useAuth } from "../auth.jsx";
 import { useLive } from "../live.jsx";
 import Gauge from "../components/Gauge.jsx";
 import MonitorDevice from "../components/MonitorDevice.jsx";
@@ -91,7 +90,6 @@ function useNow(ms = 1000) {
 export default function Live() {
   const { hostId: routeHost } = useParams();
   const navigate = useNavigate();
-  const { isAdmin } = useAuth();
   const { series, latest, seed, active, version, bump, logLines, seedLogs } = useLive();
   const now = useNow();
   const [current, setCurrent] = useState(null);       // what /hosts/current said
@@ -214,7 +212,7 @@ export default function Live() {
             {current?.matched && current.host_id === h.host_id && <span className="me">THIS DEVICE</span>}
           </button>
         ))}
-        {isAdmin && !current?.matched && (
+        {!current?.matched && (
           <button className="host-pill" onClick={() => setShowAdd(true)}>＋ Monitor this device</button>
         )}
       </div>
@@ -245,7 +243,7 @@ export default function Live() {
               <div className="learn-bar"><div className="learn-fill" style={{ width: `${learnPct}%` }} /></div>
             </>
           )}
-          {!host && isAdmin && (
+          {!host && (
             <button className="btn btn-primary" style={{ marginTop: 14 }} onClick={() => setShowAdd(true)}>＋ Monitor this device</button>
           )}
         </div>
@@ -336,12 +334,10 @@ export default function Live() {
                       <span>{ago(a.last_seen)}{a.repeat_count > 1 ? ` · ×${a.repeat_count}` : ""}</span>
                     </div>
                     <div className="feed-text">{a.explanation}</div>
-                    {isAdmin && (
-                      <div className="feed-actions">
-                        {a.status === "open" && <button className="btn btn-small" onClick={() => act(a.id, "ack")}>Acknowledge</button>}
-                        <button className="btn btn-small btn-primary" onClick={() => act(a.id, "resolve")}>Resolve</button>
-                      </div>
-                    )}
+                    <div className="feed-actions">
+                      {a.status === "open" && <button className="btn btn-small" onClick={() => act(a.id, "ack")}>Acknowledge</button>}
+                      <button className="btn btn-small btn-primary" onClick={() => act(a.id, "resolve")}>Resolve</button>
+                    </div>
                   </div>
                 ))}
               </div>

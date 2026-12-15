@@ -1,6 +1,6 @@
 """Non-interactive setup used by run.sh.
 
-    python -m api.bootstrap admin            -> creates the admin from ADMIN_* in .env if no admin exists
+    python -m api.bootstrap admin            -> creates the bootstrap account from ADMIN_* if it does not exist
     python -m api.bootstrap host <host_id>   -> creates the host if needed and prints a fresh API key
 """
 from __future__ import annotations
@@ -16,24 +16,26 @@ from .security import hash_api_key, hash_password, new_api_key
 
 def ensure_admin() -> None:
     email = os.environ.get("ADMIN_EMAIL", "admin@demo.com").strip().lower()
-    password = os.environ.get("ADMIN_PASSWORD", "admin12345")
+    password = os.environ.get("ADMIN_PASSWORD", "admin")
+    if len(password) < 4:
+        raise SystemExit("ADMIN_PASSWORD must be at least 4 characters")
     name = os.environ.get("ADMIN_NAME", "Administrator")
     phone = os.environ.get("ADMIN_PHONE", "").strip() or None
     conn = psycopg2.connect(config.DATABASE_URL)
-    with conn, conn.cursor() as cur:
-        cur.execute("SELECT count(*) FROM users WHERE role = 'admin' AND approved")
-        if cur.fetchone()[0] > 0:
-            print("admin: already exists")
-            return
-        cur.execute(
-            """INSERT INTO users (name, email, phone, password_hash, role, approved, sms_enabled)
-               VALUES (%s, %s, %s, %s, 'admin', TRUE, %s)
-               ON CONFLICT (email) DO UPDATE SET role = 'admin', approved = TRUE,
-                   password_hash = EXCLUDED.password_hash""",
-            (name, email, phone, hash_password(password), bool(phone)))
-        cur.execute("INSERT INTO audit_log (action, details) VALUES ('create_admin', %s)", (email,))
-    conn.close()
-    print(f"admin: created {email}")
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute("SELECT id FROM users WHERE email = %s", (email,))
+            if cur.fetchone():
+                print(f"account: already exists for {email}")
+                return
+            cur.execute(
+                """INSERT INTO users (name, email, phone, password_hash, approved, sms_enabled)
+                   VALUES (%s, %s, %s, %s, TRUE, %s)""",
+                (name, email, phone, hash_password(password), bool(phone)))
+            cur.execute("INSERT INTO audit_log (action, details) VALUES ('create_account', %s)", (email,))
+    finally:
+        conn.close()
+    print(f"account: created {email}")
 
 
 def host_key(host_id: str) -> None:

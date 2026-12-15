@@ -43,7 +43,7 @@ That single command:
 2. downloads the Python packages (first time only),
 3. starts **Kafka, PostgreSQL, backend, detector, notifier, dashboard, Kafka UI and Adminer**
    (and repairs Docker automatically if it was left in a broken state),
-4. creates the **admin account** (`admin@demo.com` / `admin12345`, set in `.env`) if none exists,
+4. creates the **bootstrap account** (`admin@demo.com` / `admin`, set in `.env`) if it does not exist,
 5. registers this machine as `codespace` in Codespaces or by its sanitized hostname elsewhere, then starts its **monitoring agent in the background**,
 6. prints the link for every port.
 
@@ -51,6 +51,8 @@ Stop everything (data is kept): `bash stop.sh`. Watch the agent: `tail -f logs/a
 
 Open the dashboard link and log in. The machine learns its normal behaviour for 5 minutes
 (`BASELINE_MINUTES` in `.env`); rules and early warnings work immediately.
+Sign-up is enabled by default and can be disabled with `ALLOW_SIGNUP=false`. Every logged-in
+account has access to all pages and actions.
 
 **Add your laptop:** open the dashboard on the laptop and click **＋ Monitor this device**. It shows
 the exact commands for Windows, macOS or Linux, with the key already filled in.
@@ -92,7 +94,7 @@ SMS_MODE=twilio      # really sent; also fill TWILIO_ACCOUNT_SID, TWILIO_AUTH_TO
 ```
 
 Then `docker compose up -d notifier`. One SMS is sent per HIGH alert (repeats of the same problem are
-grouped for 10 minutes) to every approved admin with **SMS alerts** switched on in **My Profile**, up
+grouped for 10 minutes) to every user with **SMS alerts** switched on in **My Profile**, up
 to `SMS_DAILY_LIMIT` per day. Note: a Twilio trial only sends to verified numbers and may not deliver
 to Indian numbers; use `simulated` if it does not.
 
@@ -132,7 +134,7 @@ Everything is saved in **PostgreSQL** (Adminer on port 8081 is only a viewer for
 
 | What happens | Table |
 | --- | --- |
-| Someone signs up / an admin approves them | `users` |
+| Accounts and their login activity | `users`, `audit_log` |
 | Any login attempt on the dashboard or a monitored machine | `auth_events`, `audit_log` |
 | Every agent reading (every 2 s) | `metrics` |
 | Agent system details and latest inventory time | `hosts.inventory`, `hosts.inventory_at` |

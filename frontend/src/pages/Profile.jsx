@@ -5,7 +5,7 @@ import { useAuth } from "../auth.jsx";
 import { Card } from "../components/ui.jsx";
 
 export default function Profile() {
-  const { user, refresh, isAdmin } = useAuth();
+  const { user, refresh } = useAuth();
   const [form, setForm] = useState({ name: user.name, phone: user.phone || "", sms_enabled: user.sms_enabled });
   const [pw, setPw] = useState({ current_password: "", new_password: "" });
   const [perm, setPerm] = useState(typeof Notification !== "undefined" ? Notification.permission : "unsupported");
@@ -48,7 +48,6 @@ export default function Profile() {
                  onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
           <label className="check"><input type="checkbox" checked={form.sms_enabled}
                  onChange={(e) => setForm({ ...form, sms_enabled: e.target.checked })} /> Send me an SMS for every HIGH alert</label>
-          {!isAdmin && <p className="tiny muted">SMS alerts are sent to admins only.</p>}
           <button className="btn btn-primary">Save</button>
         </form>
       </Card>
@@ -62,7 +61,7 @@ export default function Profile() {
       <Card title="Change password">
         <form className="form" onSubmit={changePw}>
           <label>Current password<input type="password" value={pw.current_password} onChange={(e) => setPw({ ...pw, current_password: e.target.value })} required /></label>
-          <label>New password (min 8)<input type="password" minLength={8} value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} required /></label>
+          <label>New password (min 4)<input type="password" minLength={4} value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} required /></label>
           <button className="btn">Change password</button>
         </form>
       </Card>

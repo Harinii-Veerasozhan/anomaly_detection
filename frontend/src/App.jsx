@@ -14,6 +14,7 @@ import AuthActivity from "./pages/AuthActivity.jsx";
 import Remediation from "./pages/Remediation.jsx";
 import Settings from "./pages/Settings.jsx";
 import Profile from "./pages/Profile.jsx";
+import Data from "./pages/Data.jsx";
 
 const TOAST_STYLE = { style: { background: "#ffffff", color: "#0f172a", border: "1px solid #e3e8f0" } };
 
@@ -23,7 +24,7 @@ function OldHostLink() {
 }
 
 export default function App() {
-  const { user, loading, isAdmin } = useAuth();
+  const { user, loading } = useAuth();
 
   if (loading) return <div className="center-page">Loading…</div>;
 
@@ -48,11 +49,12 @@ export default function App() {
           <Route path="/live/:hostId" element={<Live />} />
           <Route path="/alerts" element={<Alerts />} />
           <Route path="/machines" element={<Hosts />} />
+          <Route path="/data" element={<Data />} />
           <Route path="/hosts/:hostId" element={<OldHostLink />} />
           <Route path="/warnings" element={<Warnings />} />
           <Route path="/logins" element={<AuthActivity />} />
           <Route path="/response" element={<Remediation />} />
-          <Route path="/settings" element={isAdmin ? <Settings /> : <Navigate to="/" />} />
+          <Route path="/settings" element={<Settings />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>

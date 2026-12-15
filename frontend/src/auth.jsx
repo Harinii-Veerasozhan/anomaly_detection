@@ -35,7 +35,7 @@ export function AuthProvider({ children }) {
   const refresh = async () => setUser(await api("/auth/me"));
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, refresh, isAdmin: user?.role === "admin" }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, refresh }}>
       {children}
     </AuthContext.Provider>
   );

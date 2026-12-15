@@ -1,11 +1,14 @@
 """Read endpoints for the dashboard plus alert actions and settings."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+import csv
+import io
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from .. import config, db
-from ..security import client_ip, get_current_user, require_admin
+from ..security import client_ip, get_current_user
 
 router = APIRouter(prefix="/api", tags=["data"])
 
@@ -14,6 +17,105 @@ a.first_seen, a.last_seen, a.repeat_count, a.sms_sent, a.remediated, a.ack_at, a
 ua.name AS ack_by_name, ur.name AS resolved_by_name"""
 ALERT_FROM = """alerts a LEFT JOIN hosts h ON h.host_id = a.host_id
 LEFT JOIN users ua ON ua.id = a.ack_by LEFT JOIN users ur ON ur.id = a.resolved_by"""
+
+DATA_VIEWS = {
+    "users": {
+        "view": "v_users",
+        "columns": ("name", "email", "online", "last_login", "last_seen", "created_at"),
+        "search": ("name", "email"),
+        "order": "last_seen DESC NULLS LAST, created_at DESC",
+    },
+    "logins": {
+        "view": "v_logins",
+        "columns": ("time", "who", "from_ip", "result", "machine", "source"),
+        "search": ("who", "from_ip", "result", "machine", "source"),
+        "order": "time DESC",
+    },
+    "alerts": {
+        "view": "v_alerts",
+        "columns": ("time", "machine", "problem", "severity", "status", "repeats", "explanation"),
+        "search": ("machine", "problem", "severity", "status", "explanation"),
+        "order": "time DESC",
+    },
+    "readings": {
+        "view": "v_readings",
+        "columns": ("time", "machine", "cpu", "mem", "disk", "resp_ms", "error_count", "net_in", "net_out"),
+        "search": ("machine",),
+        "order": "time DESC",
+    },
+    "logs": {
+        "view": "v_logs",
+        "columns": ("time", "machine", "source", "level", "message"),
+        "search": ("machine", "source", "level", "message"),
+        "order": "time DESC",
+    },
+    "machines": {
+        "view": "v_machines",
+        "columns": ("machine", "hostname", "os", "online", "cpu_model", "ram_total_gb", "last_seen"),
+        "search": ("machine", "hostname", "os", "cpu_model"),
+        "order": "last_seen DESC NULLS LAST, machine",
+    },
+    "actions": {
+        "view": "v_actions",
+        "columns": ("time", "machine", "action", "target"),
+        "search": ("machine", "action", "target"),
+        "order": "time DESC",
+    },
+}
+
+
+def _data_query(view_name: str, q: str | None, limit: int) -> tuple[list[dict], int]:
+    definition = DATA_VIEWS.get(view_name)
+    if definition is None:
+        raise HTTPException(404, "Unknown data view")
+    where, params = "TRUE", []
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        where = " OR ".join(f"{column} ILIKE %s" for column in definition["search"])
+        params.extend([pattern] * len(definition["search"]))
+    view = definition["view"]
+    total = db.query_one(f"SELECT count(*) AS total FROM {view} WHERE {where}", params)["total"]
+    params.append(limit)
+    columns = ", ".join(definition["columns"])
+    rows = db.query(
+        f"SELECT {columns} FROM {view} WHERE {where} ORDER BY {definition['order']} LIMIT %s",
+        params,
+    )
+    return rows, total
+
+
+@router.get("/data/counts")
+def data_counts(user: dict = Depends(get_current_user)):
+    counts = ", ".join(
+        f"(SELECT count(*) FROM {definition['view']}) AS {name}"
+        for name, definition in DATA_VIEWS.items()
+    )
+    return db.query_one(f"SELECT {counts}")
+
+
+@router.get("/data/{view_name}.csv")
+def download_data(view_name: str, q: str | None = None,
+                  limit: int = Query(200, ge=1, le=1000),
+                  user: dict = Depends(get_current_user)):
+    rows, _ = _data_query(view_name, q, limit)
+    columns = DATA_VIEWS[view_name]["columns"]
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=columns)
+    writer.writeheader()
+    writer.writerows(rows)
+    return Response(
+        output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{view_name}.csv"'},
+    )
+
+
+@router.get("/data/{view_name}")
+def get_data(view_name: str, q: str | None = None,
+             limit: int = Query(200, ge=1, le=1000),
+             user: dict = Depends(get_current_user)):
+    rows, total = _data_query(view_name, q, limit)
+    return {"rows": rows, "total": total}
 
 
 @router.get("/overview")
@@ -102,23 +204,23 @@ def alerts(status: str = "active", severity: str | None = None, host_id: str | N
 
 
 @router.post("/alerts/{alert_id}/ack")
-def ack_alert(alert_id: int, request: Request, admin: dict = Depends(require_admin)):
+def ack_alert(alert_id: int, request: Request, user: dict = Depends(get_current_user)):
     n = db.execute("UPDATE alerts SET status = 'acknowledged', ack_by = %s, ack_at = now() "
-                   "WHERE id = %s AND status = 'open'", (admin["id"], alert_id))
+                   "WHERE id = %s AND status = 'open'", (user["id"], alert_id))
     if not n:
         raise HTTPException(409, "Alert is not open")
-    db.audit(admin["id"], "ack_alert", str(alert_id), client_ip(request))
+    db.audit(user["id"], "ack_alert", str(alert_id), client_ip(request))
     return {"ok": True}
 
 
 @router.post("/alerts/{alert_id}/resolve")
-def resolve_alert(alert_id: int, request: Request, admin: dict = Depends(require_admin)):
+def resolve_alert(alert_id: int, request: Request, user: dict = Depends(get_current_user)):
     n = db.execute("UPDATE alerts SET status = 'resolved', resolved_by = %s, resolved_at = now(), "
                    "ack_by = COALESCE(ack_by, %s), ack_at = COALESCE(ack_at, now()) "
-                   "WHERE id = %s AND status <> 'resolved'", (admin["id"], admin["id"], alert_id))
+                   "WHERE id = %s AND status <> 'resolved'", (user["id"], user["id"], alert_id))
     if not n:
         raise HTTPException(409, "Alert is already resolved")
-    db.audit(admin["id"], "resolve_alert", str(alert_id), client_ip(request))
+    db.audit(user["id"], "resolve_alert", str(alert_id), client_ip(request))
     return {"ok": True}
 
 
@@ -165,13 +267,13 @@ def blocked(user: dict = Depends(get_current_user)):
 
 
 @router.get("/notifications")
-def notifications(admin: dict = Depends(require_admin)):
+def notifications(user: dict = Depends(get_current_user)):
     return db.query("""SELECT n.*, u.name AS user_name FROM notifications_log n
                        LEFT JOIN users u ON u.id = n.user_id ORDER BY sent_at DESC LIMIT 200""")
 
 
 @router.get("/audit")
-def audit_log(admin: dict = Depends(require_admin)):
+def audit_log(user: dict = Depends(get_current_user)):
     return db.query("""SELECT l.*, u.name AS user_name FROM audit_log l
                        LEFT JOIN users u ON u.id = l.user_id ORDER BY ts DESC LIMIT 300""")
 
@@ -186,7 +288,7 @@ def get_settings(user: dict = Depends(get_current_user)):
 
 
 @router.put("/settings")
-def put_settings(body: SettingsIn, request: Request, admin: dict = Depends(require_admin)):
+def put_settings(body: SettingsIn, request: Request, user: dict = Depends(get_current_user)):
     known = {r["name"] for r in db.query("SELECT name FROM settings")}
     for name, value in body.values.items():
         if name not in known:
@@ -195,5 +297,5 @@ def put_settings(body: SettingsIn, request: Request, admin: dict = Depends(requi
             raise HTTPException(400, f"{name} must be greater than 0")
     for name, value in body.values.items():
         db.execute("UPDATE settings SET value = %s WHERE name = %s", (value, name))
-    db.audit(admin["id"], "update_settings", str(body.values), client_ip(request))
-    return get_settings(admin)
+    db.audit(user["id"], "update_settings", str(body.values), client_ip(request))
+    return get_settings(user)

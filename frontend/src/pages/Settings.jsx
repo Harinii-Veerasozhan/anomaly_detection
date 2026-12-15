@@ -62,22 +62,18 @@ export default function Settings() {
       <Card title="Users">
         {!users.data ? <Empty>Loading…</Empty> : (
           <table className="table">
-            <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th>SMS</th><th>Status</th><th>Last login</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>SMS</th><th>Status</th><th>Last login</th><th>Last seen</th><th>Logins</th><th>Actions</th></tr></thead>
             <tbody>{users.data.map((u) => (
               <tr key={u.id}>
-                <td>{u.name}</td><td>{u.email}</td><td>{u.phone || "-"}</td><td>{u.role}</td>
+                <td>{u.name}</td><td>{u.email}</td><td>{u.phone || "-"}</td>
                 <td>{u.sms_enabled ? "on" : "off"}</td>
-                <td>{u.approved ? "approved" : <b className="text-medium">waiting</b>}</td>
+                <td><span className={`badge state-${u.online ? "online" : "offline"}`}>{u.online ? "Online" : "Offline"}</span></td>
                 <td className="nowrap">{fmtDateTime(u.last_login)}</td>
+                <td className="nowrap">{fmtDateTime(u.last_seen)}</td>
+                <td>{u.login_count}</td>
                 <td className="nowrap">
-                  {!u.approved && <button className="btn btn-small btn-primary" onClick={() => userAction(u.id, "/approve")}>Approve</button>}
                   {u.id !== user.id && (
-                    <>
-                      <button className="btn btn-small" onClick={() => userAction(u.id, "/role", { role: u.role === "admin" ? "viewer" : "admin" })}>
-                        Make {u.role === "admin" ? "viewer" : "admin"}
-                      </button>
-                      <button className="btn btn-small btn-danger" onClick={() => window.confirm(`Delete ${u.email}?`) && userAction(u.id, "", undefined, "DELETE")}>Delete</button>
-                    </>
+                    <button className="btn btn-small btn-danger" onClick={() => window.confirm(`Delete ${u.email}?`) && userAction(u.id, "", undefined, "DELETE")}>Delete</button>
                   )}
                 </td>
               </tr>

@@ -10,11 +10,12 @@ const NAV = [
   { to: "/", label: "Dashboard", end: true },
   { to: "/alerts", label: "Alerts", count: true },
   { to: "/machines", label: "Machines" },
-  { to: "/settings", label: "Settings", admin: true },
+  { to: "/data", label: "Data" },
+  { to: "/settings", label: "Settings" },
 ];
 
 export default function Layout({ children }) {
-  const { user, logout, isAdmin } = useAuth();
+  const { user, logout } = useAuth();
   const { active, connected } = useLive();
   const [bellOpen, setBellOpen] = useState(false);
   const navigate = useNavigate();
@@ -29,7 +30,7 @@ export default function Layout({ children }) {
       <header className="topbar">
         <Link to="/" className="brand"><span className="brand-dot" /> Anomaly Monitor</Link>
         <nav className="topnav">
-          {NAV.filter((n) => !n.admin || isAdmin).map((n) => (
+          {NAV.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => (isActive ? "active" : "")}>
               {n.label}
               {n.count && open.length > 0 && <span className="nav-count">{open.length}</span>}
@@ -56,7 +57,7 @@ export default function Layout({ children }) {
               </div>
             )}
           </div>
-          <Link to="/profile" className="user-chip"><b>{user.name}</b> · {user.role}</Link>
+          <Link to="/profile" className="user-chip"><b>{user.name}</b></Link>
           <button className="btn btn-ghost btn-small" onClick={logout}>Log out</button>
         </div>
       </header>

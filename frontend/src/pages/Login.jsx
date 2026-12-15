@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { api } from "../api.js";
 import { useAuth } from "../auth.jsx";
 
 export default function Login() {
@@ -8,6 +9,13 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [signupConfig, setSignupConfig] = useState({ loading: true, allowed: false, error: "" });
+
+  useEffect(() => {
+    api("/auth/config")
+      .then((config) => setSignupConfig({ loading: false, allowed: config.allow_signup, error: "" }))
+      .catch((err) => setSignupConfig({ loading: false, allowed: false, error: err.message }));
+  }, []);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -31,7 +39,8 @@ export default function Login() {
         <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
         {error && <div className="error-note">{error}</div>}
         <button className="btn btn-primary wide" disabled={busy}>{busy ? "Logging in…" : "Log in"}</button>
-        <p className="muted small">No account? <Link to="/signup">Sign up</Link> (an admin approves new accounts).</p>
+        {signupConfig.allowed && <p className="muted small">No account? <Link to="/signup">Sign up</Link>.</p>}
+        {signupConfig.error && <p className="muted small">Sign-up settings could not be loaded: {signupConfig.error}</p>}
         <p className="muted tiny">Every login attempt here is monitored. Repeated wrong passwords raise an alert.</p>
       </form>
     </div>

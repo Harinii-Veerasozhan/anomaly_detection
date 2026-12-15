@@ -1,8 +1,8 @@
 """Notifier service: sends an SMS for every HIGH alert.
 
 It LISTENs on the PostgreSQL channel 'new_alert'. When an alert is (or becomes) HIGH and no
-SMS was sent for it yet, it claims the alert, sends one SMS to every approved admin who has
-SMS switched on, and logs each attempt in notifications_log.
+SMS was sent for it yet, it claims the alert, sends one SMS to every user who has SMS
+switched on, and logs each attempt in notifications_log.
 
 SMS_MODE=simulated  -> the message is only written to notifications_log (shown on the dashboard)
 SMS_MODE=twilio     -> the message is really sent through the Twilio REST API
@@ -89,14 +89,14 @@ def handle_alert(conn, alert_id: int) -> None:
         if not alert:
             return
         cur.execute("""SELECT id, name, phone FROM users
-                       WHERE role = 'admin' AND approved AND sms_enabled AND phone IS NOT NULL""")
+                       WHERE sms_enabled AND phone IS NOT NULL""")
         recipients = cur.fetchall()
         text = build_sms(alert)
         if not recipients:
             cur.execute("""INSERT INTO notifications_log (alert_id, channel, mode, message, success, error)
-                           VALUES (%s, 'sms', %s, %s, FALSE, 'No admin has SMS alerts switched on')""",
+                           VALUES (%s, 'sms', %s, %s, FALSE, 'No user has SMS alerts switched on')""",
                         (alert_id, SMS_MODE, text))
-            log.warning("HIGH alert %s: no admin has SMS switched on", alert_id)
+            log.warning("HIGH alert %s: no user has SMS switched on", alert_id)
             return
         for user in recipients:
             if sent_today(cur) >= SMS_DAILY_LIMIT:

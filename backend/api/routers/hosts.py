@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from .. import config, db, kafka_producer, live
-from ..security import client_ip, get_current_user, hash_api_key, new_api_key, require_admin
+from ..security import client_ip, get_current_user, hash_api_key, new_api_key
 
 router = APIRouter(prefix="/api", tags=["hosts"])
 log = logging.getLogger("backend.hosts")
@@ -84,6 +84,11 @@ class LogRecord(BaseModel):
     level: Literal["CRITICAL", "ERROR", "WARNING", "DEBUG", "INFO"]
     message: str = Field(max_length=500)
 
+    @field_validator("message")
+    @classmethod
+    def remove_nul_characters(cls, value: str) -> str:
+        return value.replace("\x00", "")
+
 
 class IngestIn(BaseModel):
     agent_version: str | None = None
@@ -143,42 +148,42 @@ def host_inventory(host_id: str, user: dict = Depends(get_current_user)):
 
 
 @router.post("/hosts")
-def add_host(body: HostIn, request: Request, admin: dict = Depends(require_admin)):
+def add_host(body: HostIn, request: Request, user: dict = Depends(get_current_user)):
     if db.query_one("SELECT 1 FROM hosts WHERE host_id = %s", (body.host_id,)):
         raise HTTPException(409, "A host with this ID already exists")
     key = new_api_key()
     db.execute("INSERT INTO hosts (host_id, api_key_hash) VALUES (%s, %s)", (body.host_id, hash_api_key(key)))
-    db.audit(admin["id"], "add_host", body.host_id, client_ip(request))
+    db.audit(user["id"], "add_host", body.host_id, client_ip(request))
     return {"host_id": body.host_id, "api_key": key,
             "note": "Copy this key now. It is shown only once."}
 
 
 @router.post("/hosts/{host_id}/rotate-key")
-def rotate_key(host_id: str, request: Request, admin: dict = Depends(require_admin)):
+def rotate_key(host_id: str, request: Request, user: dict = Depends(get_current_user)):
     if host_id == "dashboard":
         raise HTTPException(400, "The dashboard host has no agent")
     key = new_api_key()
     if not db.execute("UPDATE hosts SET api_key_hash = %s WHERE host_id = %s", (hash_api_key(key), host_id)):
         raise HTTPException(404, "Host not found")
-    db.audit(admin["id"], "rotate_key", host_id, client_ip(request))
+    db.audit(user["id"], "rotate_key", host_id, client_ip(request))
     return {"host_id": host_id, "api_key": key}
 
 
 @router.post("/hosts/{host_id}/retrain")
-def retrain(host_id: str, request: Request, admin: dict = Depends(require_admin)):
+def retrain(host_id: str, request: Request, user: dict = Depends(get_current_user)):
     if not db.execute("UPDATE hosts SET retrain_requested = TRUE WHERE host_id = %s", (host_id,)):
         raise HTTPException(404, "Host not found")
-    db.audit(admin["id"], "retrain_host", host_id, client_ip(request))
+    db.audit(user["id"], "retrain_host", host_id, client_ip(request))
     return {"ok": True, "message": "The detector will relearn this host's normal behaviour."}
 
 
 @router.delete("/hosts/{host_id}")
-def delete_host(host_id: str, request: Request, admin: dict = Depends(require_admin)):
+def delete_host(host_id: str, request: Request, user: dict = Depends(get_current_user)):
     if host_id == "dashboard":
         raise HTTPException(400, "The dashboard host cannot be deleted")
     if not db.execute("DELETE FROM hosts WHERE host_id = %s", (host_id,)):
         raise HTTPException(404, "Host not found")
-    db.audit(admin["id"], "delete_host", host_id, client_ip(request))
+    db.audit(user["id"], "delete_host", host_id, client_ip(request))
     return {"ok": True}
 
 

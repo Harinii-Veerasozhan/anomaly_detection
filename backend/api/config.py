@@ -7,6 +7,7 @@ TOPIC_METRICS = os.environ.get("TOPIC_METRICS", "system-logs")
 TOPIC_AUTH = os.environ.get("TOPIC_AUTH", "auth-logs")
 JWT_SECRET = os.environ.get("JWT_SECRET", "dev-secret-change-me")
 JWT_EXPIRE_MINUTES = int(os.environ.get("JWT_EXPIRE_MINUTES", "120"))
+ALLOW_SIGNUP = os.environ.get("ALLOW_SIGNUP", "true").strip().lower() in {"1", "true", "yes", "on"}
 OFFLINE_AFTER_SECONDS = int(os.environ.get("OFFLINE_AFTER_SECONDS", "30"))
 LOG_DIR = os.environ.get("LOG_DIR", "/app/logs")
 BASELINE_TARGET = max(10, int(float(os.environ.get("BASELINE_MINUTES", "10")) * 60

@@ -59,7 +59,7 @@ The app is split into three parts: a React frontend, a FastAPI backend in Python
 | Part | Technology | Job | Port |
 | --- | --- | --- | --- |
 | Frontend | React (Vite), Tailwind CSS, Recharts, React Router, Axios | Login and sign-up pages, dashboard, charts, alert pop-ups, settings | 3000 |
-| Backend API | FastAPI, Uvicorn, psycopg2, PyJWT, bcrypt, confluent-kafka | REST API for the frontend, WebSocket that pushes new alerts live, user and role checks | 8000 |
+| Backend API | FastAPI, Uvicorn, psycopg2, PyJWT, bcrypt, confluent-kafka | REST API for the frontend, WebSocket that pushes new alerts live, authenticated-user checks | 8000 |
 | Detector service | Python, confluent-kafka, scikit-learn | Reads Kafka, runs Isolation Forest, rules and forecaster, writes anomalies | none |
 | Notifier service | Python, Twilio SDK | Sends SMS for HIGH alerts, with cooldown and daily limit | none |
 | Database | PostgreSQL 16 | Stores everything (tables in section 10) | 5432 |
@@ -218,26 +218,23 @@ Alerts use two channels: a dashboard alert for every anomaly, and an SMS for HIG
 
 Write the notifier with one `send_sms(user, message)` function behind a setting `SMS_MODE = twilio | simulated`, so switching takes one line.
 
-## 8. Login, sign-up and roles
+## 8. Login and sign-up
 
 Yes, add a login page. The dashboard shows server names, IP addresses and usernames, so it should not be open to anyone on the network. Login also tells the system whom to notify and where.
 
-**Sign-up collects:** full name, email, phone number (for SMS), password, and whether they want SMS alerts.
-
-| Role | Can do |
-| --- | --- |
-| Admin | Everything: register hosts, approve new users, change thresholds, acknowledge and resolve alerts, see remediation |
-| Viewer | See dashboard and alerts only |
+**Sign-up collects:** full name, email, phone number (for SMS), password (minimum 4 characters), and whether they want SMS alerts. Sign-up is enabled by default and can be disabled with `ALLOW_SIGNUP=false`.
 
 **Rules**
 
-- The first admin is created during setup with a script (`create_admin.py`).
-- New sign-ups start as Viewer and must be approved by an admin. This stops strangers from creating accounts.
+- The bootstrap account is created during setup from `ADMIN_EMAIL` and `ADMIN_PASSWORD`; existing account passwords are never reset by bootstrap.
+- Every logged-in user can access all pages and actions. Legacy `role` and `approved` columns remain in the database but are not used for authorization.
+- Existing accounts are approved by migration; new sign-ups are immediately usable.
 - Passwords are hashed with bcrypt, never stored as plain text.
-- Sessions expire after 30 minutes of inactivity.
+- JWT sessions expire after `JWT_EXPIRE_MINUTES` (120 minutes by default).
+- `last_seen` is refreshed at most once per minute; users seen within five minutes are online.
 - Every login, failed login and alert acknowledgement is written to an audit log. Failed logins to the dashboard itself can also feed the auth detector, which makes a nice demo.
 
-**Implementation.** The React login form calls `POST /auth/login`. FastAPI checks the bcrypt hash in the `users` table and returns a JWT token. The frontend sends it with every request, and the backend checks the role before admin actions.
+**Implementation.** The React login form calls `POST /auth/login`. FastAPI checks the bcrypt hash in the `users` table and returns a JWT token. The frontend sends it with every request; authenticated-user checks protect all application APIs.
 
 ## 9. Dashboard pages
 
@@ -245,21 +242,22 @@ The dashboard refreshes every 5 seconds. A red alert bar at the top of every pag
 
 | Page | Shows | Who |
 | --- | --- | --- |
-| Login / Sign-up | Login form, sign-up form, "pending approval" message | Everyone |
+| Login / Sign-up | Login form and configurable sign-up form | Everyone |
 | Overview | KPIs (hosts online, anomalies today, open HIGH alerts), severity chart, anomalies over time | All users |
-| Live Alerts | Alert table with host, time, severity, explanation; Acknowledge and Resolve buttons | All see, Admin acts |
+| Live Alerts | Alert table with host, time, severity, explanation; Acknowledge and Resolve buttons | All users |
 | Hosts | Each machine's status (online, offline, learning), last seen time, live CPU and memory graphs | All users |
 | Early Warnings | Predicted problems with estimated time to threshold | All users |
 | Auth Activity | Failed logins by user and IP, blocked entities | All users |
-| Remediation | Simulated restarts and blocks | Admin |
-| Settings | Thresholds, notification channels, user approval, register a host (generates its API key) | Admin |
+| Remediation | Recorded remediation actions, blocks and SMS log | All users |
+| Data | Searchable tables and CSV downloads for users, logins, alerts, readings, logs, machines and actions | All users |
+| Settings | Thresholds, user profiles and audit log | All users |
 | My Profile | Phone number, SMS alerts on or off | Each user |
 
 ## 10. Database schema (PostgreSQL)
 
 | Table | Key columns |
 | --- | --- |
-| users | id, name, email, phone, password\_hash, role, approved, created\_at |
+| users | id, name, email, phone, password\_hash, role (legacy), approved (legacy), created\_at, last\_login, last\_seen |
 | notification\_prefs | user\_id, sms\_enabled, min\_severity (default HIGH), daily\_limit |
 | hosts | id, host\_id, hostname, os, api\_key\_hash, status, last\_seen, baseline\_ready |
 | metrics | id, host\_id, ts, cpu, mem, disk, net\_in, net\_out, failed\_logins, resp\_ms, error\_count (keep 7 days) |
@@ -269,6 +267,8 @@ The dashboard refreshes every 5 seconds. A red alert bar at the top of every pag
 | remediation\_actions | id, anomaly\_id, host\_id, action, ts (simulated) |
 | blocked\_entities | id, anomaly\_id, entity\_type (ip, user), value, ts (simulated) |
 | audit\_log | id, user\_id, action, ts, details |
+
+The database also exposes the read-friendly views `v_users`, `v_logins`, `v_alerts`, `v_readings`, `v_logs`, `v_machines` and `v_actions`.
 
 ## 11. Software and hardware requirements
 
@@ -394,7 +394,7 @@ Then run docker compose up -d and show me that Kafka UI and Adminer open. Do not
 **Phase 2: Database**
 
 ```
-Read docs/DESIGN.md section 10. Create db/schema.sql with every table listed, with primary keys, foreign keys, indexes on host_id and ts, and a NOTIFY trigger on the alerts table that sends the new alert id on channel 'new_alert'. Make PostgreSQL run schema.sql automatically on first start through docker-compose. Create db/create_admin.py that asks for name, email, phone and password and inserts an approved Admin with a bcrypt hash. Run it and show me the tables in Adminer.
+Read docs/DESIGN.md section 10. Create db/schema.sql with every table listed, with primary keys, foreign keys, indexes on host_id and ts, and a NOTIFY trigger on the alerts table that sends the new alert id on channel 'new_alert'. Make PostgreSQL run schema.sql automatically on first start through docker-compose. Create an account setup command that asks for name, email, phone and password and inserts a ready-to-use account with a bcrypt hash. Run it and show me the tables in Adminer.
 ```
 
 **Phase 3: Simulator**
@@ -407,8 +407,8 @@ Read docs/DESIGN.md. In simulator/, create producer.py (system metrics) and auth
 
 ```
 Read docs/DESIGN.md sections 3a, 8 and 10. In backend/, build a FastAPI app with SQLAlchemy:
-- JWT login and sign-up (bcrypt). New sign-ups are Viewers with approved=false.
-- All endpoints in the 'Main API endpoints' table, with role checks (Admin vs Viewer).
+- JWT login and sign-up (bcrypt). New sign-ups are ready to use immediately.
+- All endpoints in the 'Main API endpoints' table, protected by login; all logged-in users have equal access.
 - POST /ingest: agents send records with header X-API-Key. Check the key against hosts.api_key_hash, then publish the record to the right Kafka topic.
 - WebSocket /ws/alerts: LISTEN on PostgreSQL channel 'new_alert' and push each new alert to connected logged-in users.
 - CORS for the frontend.
@@ -430,7 +430,7 @@ Put each part in its own file (rules.py, forecaster.py, severity.py). Add it to 
 **Phase 6: SMS notifier**
 
 ```
-Read docs/DESIGN.md section 7. In notifier/, build a service that receives new alerts (LISTEN 'new_alert'). For HIGH alerts, send an SMS to every approved admin with sms_enabled=true, using send_sms(user, message) in sms.py. SMS_MODE=twilio uses the Twilio SDK with keys from .env; SMS_MODE=simulated only logs the message. Apply a 10-minute cooldown per host and anomaly type and a daily limit. Log every attempt in notifications_log. Keep messages under 160 characters, like the example in section 7. Add it to docker-compose and test in simulated mode.
+Read docs/DESIGN.md section 7. In notifier/, build a service that receives new alerts (LISTEN 'new_alert'). For HIGH alerts, send an SMS to every user with sms_enabled=true, using send_sms(user, message) in sms.py. SMS_MODE=twilio uses the Twilio SDK with keys from .env; SMS_MODE=simulated only logs the message. Apply a 10-minute cooldown per host and anomaly type and a daily limit. Log every attempt in notifications_log. Keep messages under 160 characters, like the example in section 7. Add it to docker-compose and test in simulated mode.
 ```
 
 **Phase 7: Frontend**

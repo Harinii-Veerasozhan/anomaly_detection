@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import { api } from "../api.js";
-import { useAuth } from "../auth.jsx";
 import { useLive } from "../live.jsx";
 import { Card, Empty, ErrorNote } from "../components/ui.jsx";
 import { ago, num, usePoll } from "../util.js";
@@ -44,7 +43,6 @@ function KeyBox({ info, onClose }) {
 }
 
 export default function Hosts() {
-  const { isAdmin } = useAuth();
   const { version } = useLive();
   const { data, error, reload } = usePoll(() => api("/hosts"), 5000, [version]);
   const [newId, setNewId] = useState("");
@@ -80,18 +78,16 @@ export default function Hosts() {
     <div className="page">
       <h1>Machines</h1>
       <ErrorNote error={error} />
-      {isAdmin && (
-        <Card title="Add a machine to monitor">
-          <form className="inline-form" onSubmit={add}>
-            <input value={newId} onChange={(e) => setNewId(e.target.value)} placeholder="e.g. codespace or my-laptop"
-                   pattern="[a-z0-9][a-z0-9_\-]{2,39}" title="3-40 lowercase letters, digits, - or _" required />
-            <button className="btn btn-primary">Add host and get key</button>
-          </form>
-        </Card>
-      )}
+      <Card title="Add a machine to monitor">
+        <form className="inline-form" onSubmit={add}>
+          <input value={newId} onChange={(e) => setNewId(e.target.value)} placeholder="e.g. codespace or my-laptop"
+                 pattern="[a-z0-9][a-z0-9_\-]{2,39}" title="3-40 lowercase letters, digits, - or _" required />
+          <button className="btn btn-primary">Add host and get key</button>
+        </form>
+      </Card>
 
       {!data ? <Empty>Loading…</Empty> : hosts.length === 0 ? (
-        <Card><Empty>No machines yet. {isAdmin ? "Add one above, then run the agent on it." : "Ask an admin to add one."}</Empty></Card>
+        <Card><Empty>No machines yet. Add one above, then run the agent on it.</Empty></Card>
       ) : (
         <div className="host-grid">
           {hosts.map((h) => {
@@ -116,13 +112,11 @@ export default function Hosts() {
                 </div>
                 {h.top_process && <div className="tiny muted">Busiest process: {h.top_process}</div>}
                 {h.open_alerts > 0 && <div className="text-high small"><b>{h.open_alerts}</b> open alert(s)</div>}
-                {isAdmin && (
-                  <div className="host-actions">
-                    <button className="btn btn-small" onClick={() => action(h.host_id, "retrain")}>Relearn normal</button>
-                    <button className="btn btn-small" onClick={() => action(h.host_id, "rotate")}>New key</button>
-                    <button className="btn btn-small btn-danger" onClick={() => action(h.host_id, "delete")}>Delete</button>
-                  </div>
-                )}
+                <div className="host-actions">
+                  <button className="btn btn-small" onClick={() => action(h.host_id, "retrain")}>Relearn normal</button>
+                  <button className="btn btn-small" onClick={() => action(h.host_id, "rotate")}>New key</button>
+                  <button className="btn btn-small btn-danger" onClick={() => action(h.host_id, "delete")}>Delete</button>
+                </div>
               </div>
             );
           })}
