@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import {
-  Area, AreaChart, Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip,
+  XAxis, YAxis,
 } from "recharts";
 import { api } from "../api.js";
 import { useAuth } from "../auth.jsx";
@@ -14,14 +15,58 @@ import { ago, usePoll } from "../util.js";
 
 const OFFLINE_MS = 30000;
 const SERIES = [
-  { key: "cpu", name: "CPU", color: "#4f8cff" },
-  { key: "mem", name: "Memory", color: "#a78bfa" },
-  { key: "disk", name: "Disk", color: "#22d3ee" },
+  { key: "cpu", name: "CPU", color: "#2563eb" },
+  { key: "mem", name: "Memory", color: "#7c3aed" },
+  { key: "disk", name: "Disk", color: "#0891b2" },
 ];
+const SEV_COLOR = { HIGH: "#dc2626", MEDIUM: "#d97706", LOW: "#ca8a04" };
+const GRID = "#eef2f7";
+const AXIS = "#94a3b8";
 const TOOLTIP = {
-  contentStyle: { background: "#16213a", border: "1px solid #1f2b47", borderRadius: 8, color: "#e7ecf6", fontSize: 12 },
-  labelStyle: { color: "#8b97b3" },
+  contentStyle: { background: "#ffffff", border: "1px solid #e3e8f0", borderRadius: 8, color: "#0f172a", fontSize: 12 },
+  labelStyle: { color: "#64748b" },
 };
+
+// Put every detected anomaly on the nearest reading of the live chart.
+function anomalyMarkers(anomalies, chart) {
+  if (!chart.length) return [];
+  const first = chart[0].t;
+  const out = new Map();
+  for (const a of anomalies) {
+    const t = new Date(a.ts).getTime();
+    if (t < first - 5000) continue;
+    let best = chart[chart.length - 1];
+    let lo = 0;
+    let hi = chart.length - 1;
+    while (lo <= hi) {   // binary search for the closest point in time
+      const mid = (lo + hi) >> 1;
+      if (chart[mid].t < t) lo = mid + 1; else hi = mid - 1;
+    }
+    for (const i of [lo - 1, lo]) {
+      if (chart[i] && Math.abs(chart[i].t - t) < Math.abs(best.t - t)) best = chart[i];
+    }
+    const key = ["cpu", "mem", "disk"].includes(a.top_feature || a.anomaly_type) ? (a.top_feature || a.anomaly_type) : "cpu";
+    const prev = out.get(best.time);
+    if (!prev || (a.severity === "HIGH" && prev.severity !== "HIGH")) {
+      out.set(best.time, { time: best.time, y: best[key] ?? best.cpu, severity: a.severity, label: a.anomaly_type });
+    }
+  }
+  return [...out.values()];
+}
+
+function perMinute(anomalies, now) {
+  const buckets = new Map();
+  for (let i = 29; i >= 0; i -= 1) {
+    const m = Math.floor((now - i * 60000) / 60000) * 60000;
+    buckets.set(m, { time: new Date(m).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), HIGH: 0, MEDIUM: 0, LOW: 0 });
+  }
+  for (const a of anomalies) {
+    const m = Math.floor(new Date(a.ts).getTime() / 60000) * 60000;
+    const b = buckets.get(m);
+    if (b) b[a.severity] += 1;
+  }
+  return [...buckets.values()];
+}
 
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
@@ -47,7 +92,7 @@ export default function Live() {
   const { hostId: routeHost } = useParams();
   const navigate = useNavigate();
   const { isAdmin } = useAuth();
-  const { series, latest, logins, seed, seedLogins, active, version, bump } = useLive();
+  const { series, latest, seed, active, version, bump } = useLive();
   const now = useNow();
   const [current, setCurrent] = useState(null);       // what /hosts/current said
   const [showAdd, setShowAdd] = useState(false);
@@ -68,6 +113,9 @@ export default function Live() {
   const selected = routeHost || current?.host_id || hosts[0]?.host_id || null;
   const host = hosts.find((h) => h.host_id === selected);
   const isThisDevice = current?.matched && current.host_id === selected;
+  const anomaliesQ = usePoll(
+    () => (selected ? api(`/anomalies?host_id=${selected}&limit=500`) : Promise.resolve([])),
+    10000, [version, selected]);
 
   // History for the selected machine (the live stream then keeps it moving).
   useEffect(() => {
@@ -75,16 +123,15 @@ export default function Live() {
     api(`/metrics/${selected}?minutes=10`).then((rows) => seed(selected, rows)).catch(() => {});
   }, [selected, seed]);
 
-  useEffect(() => {
-    api("/auth-events?minutes=1440&limit=30").then(seedLogins).catch(() => {});
-  }, [seedLogins]);
-
   const points = series[selected] || [];
   const last = latest[selected];
   const lastT = points.length ? points[points.length - 1].t : null;
   const stale = !lastT || now - lastT > OFFLINE_MS;
   const chart = useMemo(() => points.map((p) => ({ ...p, time: clock(p.t) })), [points]);
   const spark = chart.slice(-60);
+  const anomalies = anomaliesQ.data || [];
+  const markers = useMemo(() => anomalyMarkers(anomalies, chart), [anomalies, chart]);
+  const minuteBars = useMemo(() => perMinute(anomalies, Date.now()), [anomalies, version]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const hostAlerts = active.filter((a) => a.host_id === selected);
   const otherAlerts = active.filter((a) => a.host_id !== selected);
@@ -123,10 +170,9 @@ export default function Live() {
   };
 
   const learning = host && !host.baseline_ready;
-  const learnPct = host ? Math.min(100, Math.round((host.baseline_samples / 300) * 100)) : 0;
+  const learnPct = host ? Math.min(100, Math.round((host.baseline_samples / (host.baseline_target || 150)) * 100)) : 0;
   const procs = last?.top_processes || [];
   const maxProcCpu = Math.max(100, ...procs.map((p) => p.cpu));
-  const hostLogins = logins.filter((l) => l.host_id === selected || l.host_id === "dashboard").slice(0, 8);
 
   return (
     <div className="page">
@@ -191,7 +237,7 @@ export default function Live() {
 
             <section className="card chart-card">
               <div className="card-head">
-                <h2>Live system activity · last 10 min</h2>
+                <h2>Live activity · red dots are detected anomalies</h2>
                 <div className="legend-toggle">
                   {SERIES.map((s) => (
                     <button key={s.key} className={visible[s.key] ? "on" : ""} onClick={() => setVisible({ ...visible, [s.key]: !visible[s.key] })}>
@@ -201,59 +247,52 @@ export default function Live() {
                 </div>
               </div>
               {chart.length < 2 ? <div className="empty">Waiting for live readings…</div> : (
-                <ResponsiveContainer width="100%" height={300}>
-                  <AreaChart data={chart} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+                <ResponsiveContainer width="100%" height={320}>
+                  <AreaChart data={chart} margin={{ top: 10, right: 10, left: -18, bottom: 0 }}>
                     <defs>
                       {SERIES.map((s) => (
                         <linearGradient key={s.key} id={`fill-${s.key}`} x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor={s.color} stopOpacity={0.35} />
+                          <stop offset="0%" stopColor={s.color} stopOpacity={0.18} />
                           <stop offset="100%" stopColor={s.color} stopOpacity={0} />
                         </linearGradient>
                       ))}
                     </defs>
-                    <CartesianGrid stroke="#1a2542" vertical={false} />
-                    <XAxis dataKey="time" stroke="#5d6987" fontSize={11} minTickGap={50} tickLine={false} />
-                    <YAxis domain={[0, 100]} stroke="#5d6987" fontSize={11} unit="%" tickLine={false} axisLine={false} />
+                    <CartesianGrid stroke={GRID} vertical={false} />
+                    <XAxis dataKey="time" stroke={AXIS} fontSize={11} minTickGap={50} tickLine={false} />
+                    <YAxis domain={[0, 100]} stroke={AXIS} fontSize={11} unit="%" tickLine={false} axisLine={false} />
                     <Tooltip {...TOOLTIP} formatter={(v, n) => [`${Number(v).toFixed(1)}%`, n]} />
-                    <ReferenceLine y={limits.cpu ?? 90} stroke="#ef4444" strokeDasharray="5 4"
-                                   label={{ value: "limit", position: "insideTopRight", fill: "#ef4444", fontSize: 11 }} />
+                    <ReferenceLine y={limits.cpu ?? 90} stroke="#dc2626" strokeDasharray="5 4"
+                                   label={{ value: "limit", position: "insideTopRight", fill: "#dc2626", fontSize: 11 }} />
                     {SERIES.filter((s) => visible[s.key]).map((s) => (
                       <Area key={s.key} type="monotone" dataKey={s.key} name={s.name} stroke={s.color} strokeWidth={2}
                             fill={`url(#fill-${s.key})`} isAnimationActive={false} dot={false} connectNulls />
+                    ))}
+                    {markers.map((m) => (
+                      <ReferenceDot key={`${m.time}-${m.label}`} x={m.time} y={m.y} r={m.severity === "HIGH" ? 7 : 5}
+                                    fill={SEV_COLOR[m.severity]} stroke="#ffffff" strokeWidth={2}
+                                    label={m.severity === "HIGH" ? { value: m.label, position: "top", fill: "#dc2626", fontSize: 11 } : undefined} />
                     ))}
                   </AreaChart>
                 </ResponsiveContainer>
               )}
             </section>
 
-            <div className="grid-2" style={{ marginBottom: 0 }}>
-              <section className="card chart-card">
-                <div className="card-head"><h2>Network · KB/s</h2></div>
-                <ResponsiveContainer width="100%" height={170}>
-                  <AreaChart data={chart} margin={{ top: 4, right: 4, left: -18, bottom: 0 }}>
-                    <CartesianGrid stroke="#1a2542" vertical={false} />
-                    <XAxis dataKey="time" stroke="#5d6987" fontSize={10} minTickGap={60} tickLine={false} />
-                    <YAxis stroke="#5d6987" fontSize={10} tickLine={false} axisLine={false} />
-                    <Tooltip {...TOOLTIP} formatter={(v, n) => [`${Number(v).toFixed(1)} KB/s`, n]} />
-                    <Area type="monotone" dataKey="net_in" name="In" stroke="#22c55e" fill="#22c55e22" strokeWidth={1.8} isAnimationActive={false} dot={false} />
-                    <Area type="monotone" dataKey="net_out" name="Out" stroke="#f59e0b" fill="#f59e0b22" strokeWidth={1.8} isAnimationActive={false} dot={false} />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </section>
-              <section className="card chart-card">
-                <div className="card-head"><h2>Error log lines · per minute</h2></div>
-                <ResponsiveContainer width="100%" height={170}>
-                  <BarChart data={chart.slice(-90)} margin={{ top: 4, right: 4, left: -18, bottom: 0 }}>
-                    <CartesianGrid stroke="#1a2542" vertical={false} />
-                    <XAxis dataKey="time" stroke="#5d6987" fontSize={10} minTickGap={60} tickLine={false} />
-                    <YAxis allowDecimals={false} stroke="#5d6987" fontSize={10} tickLine={false} axisLine={false} />
-                    <Tooltip {...TOOLTIP} />
-                    <ReferenceLine y={limits.error_count ?? 20} stroke="#ef4444" strokeDasharray="5 4" />
-                    <Bar dataKey="error_count" name="Errors/min" fill="#ef4444" isAnimationActive={false} radius={[2, 2, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </section>
-            </div>
+            <section className="card chart-card">
+              <div className="card-head"><h2>Anomalies detected per minute · last 30 min</h2>
+                <span className="tiny muted">{anomalies.length} detections on this machine</span></div>
+              <ResponsiveContainer width="100%" height={190}>
+                <BarChart data={minuteBars} margin={{ top: 4, right: 8, left: -22, bottom: 0 }}>
+                  <CartesianGrid stroke={GRID} vertical={false} />
+                  <XAxis dataKey="time" stroke={AXIS} fontSize={10} minTickGap={30} tickLine={false} />
+                  <YAxis allowDecimals={false} stroke={AXIS} fontSize={10} tickLine={false} axisLine={false} />
+                  <Tooltip {...TOOLTIP} />
+                  <Legend iconSize={9} wrapperStyle={{ fontSize: 12 }} />
+                  <Bar dataKey="HIGH" stackId="a" fill={SEV_COLOR.HIGH} isAnimationActive={false} />
+                  <Bar dataKey="MEDIUM" stackId="a" fill={SEV_COLOR.MEDIUM} isAnimationActive={false} />
+                  <Bar dataKey="LOW" stackId="a" fill={SEV_COLOR.LOW} isAnimationActive={false} radius={[3, 3, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </section>
           </div>
 
           <aside className="live-side">
@@ -290,15 +329,6 @@ export default function Live() {
               ))}
             </section>
 
-            <section className="card">
-              <div className="card-head"><h2>Recent logins</h2></div>
-              {hostLogins.length === 0 ? <div className="empty">No login attempts yet.</div> : hostLogins.map((l) => (
-                <div key={l.id} className="login-row">
-                  <span>{l.success ? <span className="text-ok">✔</span> : <span className="text-high">✖</span>} {l.username}</span>
-                  <span className="muted">{l.source_ip} · {l.host_id === "dashboard" ? "dashboard" : l.source} · {ago(l.ts)}</span>
-                </div>
-              ))}
-            </section>
           </aside>
         </div>
       )}

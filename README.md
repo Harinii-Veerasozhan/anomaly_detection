@@ -31,65 +31,42 @@ No simulated data is used in the live system. Everything shown comes from real m
 | Database viewer | Adminer | | 8081 |
 | Offline evaluation | `offline/` | Drain3, TF-IDF, K-Means (SCLAD), Isolation Forest | |
 
-## 1. Start everything (GitHub Codespaces)
-
-Use a **4-core** Codespace. Then, in the terminal:
+## 1. Run everything with ONE command
 
 ```bash
-bash scripts/start.sh
+bash run.sh
 ```
 
-The first start builds the images (about 3 to 5 minutes). The script creates `.env` with a random
-database password and JWT secret, starts all containers and prints the addresses.
+That single command:
 
-## 2. Create your admin account (first time only)
+1. creates `.env` with random passwords (first time only),
+2. downloads the Python packages (first time only),
+3. starts **Kafka, PostgreSQL, backend, detector, notifier, dashboard, Kafka UI and Adminer**
+   (and repairs Docker automatically if it was left in a broken state),
+4. creates the **admin account** (`admin@demo.com` / `admin12345`, set in `.env`) if none exists,
+5. registers this machine as `codespace` and starts its **monitoring agent in the background**,
+6. prints the link for every port.
 
-```bash
-docker compose exec backend python -m api.create_admin
-```
+Stop everything (data is kept): `bash stop.sh`. Watch the agent: `tail -f logs/agent.log`.
 
-Enter your name, email, phone with country code (for SMS, e.g. `+919876543210`) and a password.
+Open the dashboard link and log in. The machine learns its normal behaviour for 5 minutes
+(`BASELINE_MINUTES` in `.env`); rules and early warnings work immediately.
 
-## 3. Log in and add a machine
+**Add your laptop:** open the dashboard on the laptop and click **＋ Monitor this device**. It shows
+the exact commands for Windows, macOS or Linux, with the key already filled in.
 
-1. Open the **Ports** tab, click the globe next to **3000** and log in.
-2. The **Live** screen opens. Click **＋ Monitor this device** to add the computer you are browsing from:
-   it creates the machine, detects Windows / macOS / Linux and shows the exact commands to run there.
-   For the Codespace itself, use **Machines → Add host** (`codespace`) and the command below.
-
-## 4. Start the agent (real data)
-
-In a second terminal in the Codespace:
-
-```bash
-pip install -r agent/requirements.txt
-python agent/agent.py --server http://localhost:3000 --api-key <KEY> --watch-log logs/backend.log
-```
-
-Readings arrive every 2 seconds and are pushed straight to the dashboard over WebSocket, so the gauges
-and graphs move in real time. The dashboard recognises **this device** (the machine you are browsing from)
-by matching its network address with the agent's, and opens its live view automatically.
-
-The host shows **learning** for 10 minutes (`BASELINE_MINUTES` in `.env`) while it learns what is
-normal for that machine. Rules and early warnings work from the first second. After that, the
-Isolation Forest scores every reading.
-
-**Monitor your laptop too:** set port 3000 to **Public** (Ports tab → right-click → Port Visibility),
-add a host `my-laptop`, copy `agent/agent.py` and `agent/requirements.txt` to the laptop, and run
-the agent there with the public address. See `agent/README.md`.
-
-## 5. Where to see everything while it runs
+## 2. Where to see everything while it runs
 
 | What | Where |
 | --- | --- |
-| Dashboard (Live view of this device, Alerts, Machines, Logins, Response, Settings) | port **3000** |
+| Dashboard (Dashboard, Alerts, Machines, Settings) | port **3000** |
 | API docs with "Try it out" | port **8000**, path `/api/docs` |
 | Live Kafka messages | port **8080** → Topics → `system-logs` / `auth-logs` → Messages |
 | Database tables | port **8081** (Adminer). System PostgreSQL, Server `postgres`, user, password and database from `.env` |
 | Service logs | `docker compose logs -f detector notifier backend` |
 | Agent output | the terminal where the agent runs |
 
-## 6. Make real anomalies for the demo
+## 3. Make real anomalies for the demo
 
 All of these create **real** conditions on the machine. Nothing is faked.
 
@@ -104,7 +81,7 @@ All of these create **real** conditions on the machine. Nothing is faked.
 
 Thresholds can be changed by an admin on **Settings**; the detector picks them up within 30 seconds.
 
-## 7. SMS
+## 4. SMS
 
 `.env`:
 
@@ -118,7 +95,7 @@ grouped for 10 minutes) to every approved admin with **SMS alerts** switched on 
 to `SMS_DAILY_LIMIT` per day. Note: a Twilio trial only sends to verified numbers and may not deliver
 to Indian numbers; use `simulated` if it does not.
 
-## 8. How detection works
+## 5. How detection works
 
 | Step | What happens |
 | --- | --- |
@@ -131,12 +108,12 @@ to Indian numbers; use `simulated` if it does not.
 | Grouping | Repeats of the same problem on the same host within 10 min update one alert |
 | Remediation | HIGH alerts record a simulated restart / clean-up / IP block. Never touches the real machine |
 
-## 9. Offline evaluation on real datasets
+## 6. Offline evaluation on real datasets
 
 See `offline/README.md`. Uses the labelled LogHub **HDFS_v1** dataset (precision, recall, F1,
 confusion matrices for SCLAD, Isolation Forest and a rule baseline) and the unlabelled **Linux** log.
 
-## 10. Tests
+## 7. Tests
 
 ```bash
 pip install -r tests/requirements.txt
@@ -146,6 +123,22 @@ python -m pytest tests -q
 41 tests cover the rules, severity, forecaster, Isolation Forest models, alert grouping, the full
 detector flow (learning → CPU incident → grouped HIGH alert → remediation; dashboard brute force →
 IP block; rising disk → early warning), the agent's Linux and Windows log parsers, the SMS text and SCLAD.
+
+## 8. Where the data is stored
+
+Everything is saved in **PostgreSQL** (Adminer on port 8081 is only a viewer for it):
+
+| What happens | Table |
+| --- | --- |
+| Someone signs up / an admin approves them | `users` |
+| Any login attempt on the dashboard or a monitored machine | `auth_events`, `audit_log` |
+| Every agent reading (every 2 s) | `metrics` |
+| Every detection | `anomalies` |
+| Grouped problem shown on the dashboard, acknowledge / resolve | `alerts` |
+| SMS sent or simulated | `notifications_log` |
+| Simulated restart / IP block | `remediation_actions`, `blocked_entities` |
+| Machines and their keys | `hosts` |
+| Thresholds | `settings` |
 
 ## Useful commands
 

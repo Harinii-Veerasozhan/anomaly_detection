@@ -107,7 +107,7 @@ export function LiveProvider({ children }) {
       const upgraded = msg.old_severity && RANK[a.severity] > RANK[msg.old_severity];
       if ((isNew || upgraded) && a.status !== "resolved") {
         const text = `${upgraded ? "Now " : ""}${a.severity} on ${a.host_id}: ${a.explanation}`;
-        const style = { maxWidth: 480, background: "#16213a", color: "#e7ecf6", border: "1px solid #1f2b47" };
+        const style = { maxWidth: 480 };
         if (a.severity === "HIGH") toast.error(text, { duration: 10000, style });
         else if (a.severity === "MEDIUM") toast(text, { icon: "⚠️", duration: 7000, style });
         else toast(text, { icon: "📈", duration: 6000, style });

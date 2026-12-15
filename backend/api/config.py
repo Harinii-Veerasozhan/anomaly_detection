@@ -9,6 +9,8 @@ JWT_SECRET = os.environ.get("JWT_SECRET", "dev-secret-change-me")
 JWT_EXPIRE_MINUTES = int(os.environ.get("JWT_EXPIRE_MINUTES", "120"))
 OFFLINE_AFTER_SECONDS = int(os.environ.get("OFFLINE_AFTER_SECONDS", "30"))
 LOG_DIR = os.environ.get("LOG_DIR", "/app/logs")
+BASELINE_TARGET = max(10, int(float(os.environ.get("BASELINE_MINUTES", "10")) * 60
+                              / float(os.environ.get("AGENT_INTERVAL", "2"))))
 
 if JWT_SECRET.startswith("change_me") or JWT_SECRET == "dev-secret-change-me":
     print("[backend] WARNING: JWT_SECRET is still the default. Set a long random value in .env.")

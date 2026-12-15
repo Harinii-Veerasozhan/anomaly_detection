@@ -1,7 +1,7 @@
 import React from "react";
 import { Area, AreaChart, ResponsiveContainer, YAxis } from "recharts";
 
-const COLORS = { ok: "#22c55e", warn: "#f59e0b", high: "#ef4444", idle: "#5d6987" };
+const COLORS = { ok: "#16a34a", warn: "#d97706", high: "#dc2626", idle: "#94a3b8" };
 
 export function levelOf(value, limit) {
   if (value == null || Number.isNaN(value)) return "idle";
@@ -50,12 +50,12 @@ export default function Gauge({ label, value, max, limit, unit = "%", digits = 1
             <stop offset="100%" stopColor={color} stopOpacity="1" />
           </linearGradient>
         </defs>
-        <path d={arc(100, 100, 80, START, START + SWEEP)} stroke="#1a2542" strokeWidth="14" fill="none" strokeLinecap="round" />
+        <path d={arc(100, 100, 80, START, START + SWEEP)} stroke="#eef2f7" strokeWidth="14" fill="none" strokeLinecap="round" />
         {value != null && v > 0 && (
           <path d={arc(100, 100, 80, START, Math.max(end, START + 0.5))} stroke={`url(#${gid})`} strokeWidth="14" fill="none"
-                strokeLinecap="round" style={{ filter: `drop-shadow(0 0 6px ${color}88)`, transition: "d 0.6s" }} />
+                strokeLinecap="round"  />
         )}
-        <line x1={lx1} y1={ly1} x2={lx2} y2={ly2} stroke="#ef4444" strokeWidth="2.5" strokeDasharray="3 2" />
+        <line x1={lx1} y1={ly1} x2={lx2} y2={ly2} stroke="#dc2626" strokeWidth="2.5" strokeDasharray="3 2" />
         <text x="100" y="104" textAnchor="middle" className="gauge-value">{shown}</text>
         <text x="100" y="126" textAnchor="middle" className="gauge-unit">{unit.trim()}</text>
       </svg>

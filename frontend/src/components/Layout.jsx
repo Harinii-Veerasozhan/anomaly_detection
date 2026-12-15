@@ -7,11 +7,9 @@ import { ago } from "../util.js";
 
 // One slim bar across the top. No side panels.
 const NAV = [
-  { to: "/", label: "Live", end: true },
+  { to: "/", label: "Dashboard", end: true },
   { to: "/alerts", label: "Alerts", count: true },
   { to: "/machines", label: "Machines" },
-  { to: "/logins", label: "Logins" },
-  { to: "/response", label: "Response" },
   { to: "/settings", label: "Settings", admin: true },
 ];
 

@@ -81,7 +81,10 @@ class IngestIn(BaseModel):
 
 @router.get("/hosts")
 def list_hosts(user: dict = Depends(get_current_user)):
-    return db.query(HOSTS_SQL, (config.OFFLINE_AFTER_SECONDS,))
+    rows = db.query(HOSTS_SQL, (config.OFFLINE_AFTER_SECONDS,))
+    for r in rows:
+        r["baseline_target"] = config.BASELINE_TARGET
+    return rows
 
 
 @router.get("/hosts/current")

@@ -15,7 +15,7 @@ import Remediation from "./pages/Remediation.jsx";
 import Settings from "./pages/Settings.jsx";
 import Profile from "./pages/Profile.jsx";
 
-const TOAST_STYLE = { style: { background: "#16213a", color: "#e7ecf6", border: "1px solid #1f2b47" } };
+const TOAST_STYLE = { style: { background: "#ffffff", color: "#0f172a", border: "1px solid #e3e8f0" } };
 
 function OldHostLink() {
   const { hostId } = useParams();

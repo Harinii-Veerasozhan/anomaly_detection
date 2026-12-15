@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import { api } from "../api.js";
 import { useAuth } from "../auth.jsx";
@@ -32,7 +33,11 @@ export default function Alerts() {
 
   return (
     <div className="page">
-      <h1>Alerts</h1>
+      <div className="toolbar">
+        <h1>Alerts</h1>
+        <Link to="/logins">Login activity</Link>
+        <Link to="/response">Response log (actions and SMS)</Link>
+      </div>
       <div className="toolbar">
         <div className="tabs">
           <button className={view === "alerts" ? "tab active" : "tab"} onClick={() => setView("alerts")}>Alerts</button>
