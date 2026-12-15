@@ -68,6 +68,17 @@ function mergeLogs(existing, incoming) {
     .slice(0, 500);
 }
 
+function mergeLogins(existing, incoming) {
+  const merged = new Map();
+  for (const login of [...incoming, ...existing]) {
+    const key = `${login.host_id || ""}|${login.ts || ""}|${login.username || ""}|${login.source_ip || ""}|${login.success}`;
+    if (!merged.has(key)) merged.set(key, login);
+  }
+  return [...merged.values()]
+    .sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime())
+    .slice(0, 50);
+}
+
 export function LiveProvider({ children }) {
   const [version, setVersion] = useState(0);
   const [active, setActive] = useState([]);
@@ -78,6 +89,7 @@ export function LiveProvider({ children }) {
   const [logLines, setLogLines] = useState({}); // host -> newest real log lines
   const [logBatches, setLogBatches] = useState([]); // incoming line counts for live rate charts
   const wsRef = useRef(null);
+  const logBatchId = useRef(0);
 
   // Unresolved alerts (bell, red bar, alert feed). Reloaded whenever an alert changes.
   useEffect(() => {
@@ -109,7 +121,7 @@ export function LiveProvider({ children }) {
     }
   }, []);
 
-  const seedLogins = useCallback((rows) => setLogins(rows.slice(0, 50)), []);
+  const seedLogins = useCallback((rows) => setLogins((existing) => mergeLogins(existing, rows)), []);
   const seedLogs = useCallback((hostId, rows) => {
     setLogLines((current) => ({
       ...current,
@@ -130,8 +142,8 @@ export function LiveProvider({ children }) {
         const text = `${upgraded ? "Now " : ""}${a.severity} on ${a.host_id}: ${a.explanation}`;
         const style = { maxWidth: 480 };
         if (a.severity === "HIGH") toast.error(text, { duration: 10000, style });
-        else if (a.severity === "MEDIUM") toast(text, { icon: "⚠️", duration: 7000, style });
-        else toast(text, { icon: "📈", duration: 6000, style });
+        else if (a.severity === "MEDIUM") toast(text, { duration: 7000, style });
+        else toast(text, { duration: 6000, style });
         if (a.severity !== "LOW") beep(a.severity);
         notifyBrowser(a);
       }
@@ -146,7 +158,8 @@ export function LiveProvider({ children }) {
     };
 
     const onAuth = (msg) => {
-      setLogins((rows) => [{ ...msg.data, host_id: msg.host_id, id: `${msg.data.ts}-${Math.random()}` }, ...rows].slice(0, 50));
+      const login = { ...msg.data, host_id: msg.host_id, id: `${msg.data.ts}-${msg.host_id}` };
+      setLogins((rows) => mergeLogins(rows, [login]));
     };
 
     const onLogs = (msg) => {
@@ -159,7 +172,7 @@ export function LiveProvider({ children }) {
         const receivedAt = Date.now();
         setLogBatches((batches) => [
           ...batches.filter((batch) => batch.t >= receivedAt - 5 * 60 * 1000),
-          { t: receivedAt, count: lines.length },
+          { id: ++logBatchId.current, t: receivedAt, host_id: msg.host_id, count: lines.length },
         ].slice(-1000));
       }
     };

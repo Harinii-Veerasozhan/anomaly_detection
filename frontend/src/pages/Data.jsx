@@ -11,7 +11,6 @@ const TABS = [
   ["alerts", "Alerts"],
   ["readings", "Readings"],
   ["logs", "Logs"],
-  ["machines", "Machines"],
   ["actions", "Actions"],
 ];
 
@@ -80,12 +79,20 @@ export default function Data() {
   const [active, setActive] = useState("users");
   const [search, setSearch] = useState("");
   const [downloading, setDownloading] = useState(false);
-  const counts = usePoll(() => api("/data/counts"), 5000, [version]);
+  const system = usePoll(() => api("/system"), 60000);
+  const hostId = system.data?.host_id;
+  const counts = usePoll(
+    () => hostId ? api(`/data/counts?host_id=${encodeURIComponent(hostId)}`) : Promise.resolve(null),
+    5000,
+    [version, hostId],
+  );
   const data = usePoll(() => {
+    if (active !== "users" && !hostId) return Promise.resolve({ rows: [], total: 0 });
     const params = new URLSearchParams({ limit: "200" });
     if (search.trim()) params.set("q", search.trim());
+    if (active !== "users" && hostId) params.set("host_id", hostId);
     return api(`/data/${active}?${params.toString()}`);
-  }, 5000, [active, search, version]);
+  }, 5000, [active, search, version, hostId]);
   const displayedColumns = data.data?.rows?.[0] ? Object.keys(data.data.rows[0]) : null;
   const viewColumns = displayedColumns || {
     users: ["name", "email", "online", "last_login", "last_seen", "created_at"],
@@ -93,15 +100,16 @@ export default function Data() {
     alerts: ["time", "machine", "problem", "severity", "status", "repeats", "explanation"],
     readings: ["time", "machine", "cpu", "mem", "disk", "resp_ms", "error_count", "net_in", "net_out"],
     logs: ["time", "machine", "source", "level", "message"],
-    machines: ["machine", "hostname", "os", "online", "cpu_model", "ram_total_gb", "last_seen"],
     actions: ["time", "machine", "action", "target"],
   }[active];
 
   const downloadCsv = async () => {
+    if (active !== "users" && !hostId) return;
     setDownloading(true);
     try {
       const params = new URLSearchParams({ limit: "1000" });
       if (search.trim()) params.set("q", search.trim());
+      if (active !== "users" && hostId) params.set("host_id", hostId);
       const response = await fetch(`/api/data/${active}.csv?${params.toString()}`, {
         headers: { Authorization: `Bearer ${getToken() || ""}` },
       });
@@ -134,7 +142,7 @@ export default function Data() {
     <div className="page">
       <div className="toolbar">
         <h1>Data</h1>
-        <button className="btn btn-primary" onClick={downloadCsv} disabled={downloading}>
+        <button className="btn btn-primary" onClick={downloadCsv} disabled={downloading || (active !== "users" && !hostId)}>
           {downloading ? "Preparing…" : "Download CSV"}
         </button>
       </div>
@@ -164,6 +172,7 @@ export default function Data() {
         </span>
       </div>
       <ErrorNote error={counts.error || data.error} />
+      {system.error && <ErrorNote error={system.error} />}
       <Card className="data-card">
         {!data.data ? <Empty>Loading…</Empty> : data.data.rows.length === 0 ? <Empty>No matching records.</Empty> : (
           <table className="table">

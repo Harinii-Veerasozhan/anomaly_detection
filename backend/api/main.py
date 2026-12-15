@@ -10,14 +10,14 @@ import os
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from . import db, kafka_producer, live
+from . import config, db, kafka_producer, live
 from .logging_setup import setup_logging
 from .routers import auth, data, hosts, logs, users
-from .security import user_from_token
+from .security import get_current_user, user_from_token
 
 setup_logging()
 log = logging.getLogger("backend")
@@ -75,6 +75,43 @@ app.include_router(data.router)
 def health():
     db.query_one("SELECT 1 AS ok")
     return {"status": "ok"}
+
+
+@app.get("/api/system", tags=["system"])
+def system(user: dict = Depends(get_current_user)):
+    """Return state for the primary monitored host, or the latest active host."""
+    params = [config.OFFLINE_AFTER_SECONDS]
+    if config.PRIMARY_HOST:
+        host_filter = "host_id = %s"
+        params.append(config.PRIMARY_HOST)
+    else:
+        host_filter = (
+            "host_id = (SELECT host_id FROM hosts "
+            "WHERE host_id <> 'dashboard' AND last_seen IS NOT NULL "
+            "ORDER BY last_seen DESC LIMIT 1)"
+        )
+    row = db.query_one(
+        f"""SELECT host_id, hostname, os,
+                   COALESCE(last_seen >= now() - make_interval(secs => %s), FALSE) AS online,
+                   last_seen, baseline_ready, baseline_samples, inventory, inventory_at
+            FROM hosts WHERE {host_filter}""",
+        params,
+    )
+    if row is None:
+        return {
+            "host_id": config.PRIMARY_HOST or None,
+            "hostname": None,
+            "os": None,
+            "online": False,
+            "last_seen": None,
+            "baseline_ready": False,
+            "baseline_samples": 0,
+            "baseline_target": config.BASELINE_TARGET,
+            "inventory": None,
+            "inventory_at": None,
+        }
+    row["baseline_target"] = config.BASELINE_TARGET
+    return row
 
 
 AGENT_DIR = os.environ.get("AGENT_DIR", "/app/agent_dist")

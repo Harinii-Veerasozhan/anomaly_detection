@@ -30,6 +30,16 @@ def list_users(user: dict = Depends(get_current_user)):
     return db.query(f"SELECT {USER_COLS} FROM users u ORDER BY u.created_at DESC")
 
 
+@router.get("/online")
+def online_users(user: dict = Depends(get_current_user)):
+    return db.query(
+        """SELECT name, email, last_login, last_seen,
+                  COALESCE(last_seen >= now() - interval '5 minutes', FALSE) AS online
+           FROM users
+           ORDER BY online DESC, last_seen DESC NULLS LAST, name, email"""
+    )
+
+
 @router.delete("/{user_id}")
 def delete_user(user_id: int, request: Request, user: dict = Depends(get_current_user)):
     if user_id == user["id"]:

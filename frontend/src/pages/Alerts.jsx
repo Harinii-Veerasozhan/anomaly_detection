@@ -1,5 +1,4 @@
 import React, { useState } from "react";
-import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import { api } from "../api.js";
 import { useLive } from "../live.jsx";
@@ -11,13 +10,19 @@ export default function Alerts() {
   const [status, setStatus] = useState("active");
   const [severity, setSeverity] = useState("");
   const [view, setView] = useState("alerts");
+  const system = usePoll(() => api("/system"), 60000);
+  const hostId = system.data?.host_id;
 
   const alerts = usePoll(
-    () => api(`/alerts?status=${status}${severity ? `&severity=${severity}` : ""}&limit=300`),
-    15000, [version, status, severity]);
+    () => hostId
+      ? api(`/alerts?status=${status}${severity ? `&severity=${severity}` : ""}&host_id=${encodeURIComponent(hostId)}&limit=300`)
+      : Promise.resolve([]),
+    15000, [version, status, severity, hostId]);
   const anomalies = usePoll(
-    () => (view === "anomalies" ? api(`/anomalies?limit=300${severity ? `&severity=${severity}` : ""}`) : Promise.resolve(null)),
-    15000, [version, view, severity]);
+    () => (view === "anomalies" && hostId
+      ? api(`/anomalies?host_id=${encodeURIComponent(hostId)}&limit=300${severity ? `&severity=${severity}` : ""}`)
+      : Promise.resolve(null)),
+    15000, [version, view, severity, hostId]);
 
   const act = async (id, action) => {
     try {
@@ -33,8 +38,6 @@ export default function Alerts() {
     <div className="page">
       <div className="toolbar">
         <h1>Alerts</h1>
-        <Link to="/logins">Login activity</Link>
-        <Link to="/response">Response log (actions and SMS)</Link>
       </div>
       <div className="toolbar">
         <div className="tabs">
@@ -60,18 +63,17 @@ export default function Alerts() {
 
       {view === "alerts" ? (
         <Card>
-          <ErrorNote error={alerts.error} />
+          <ErrorNote error={system.error || alerts.error} />
           {!alerts.data ? <Empty>Loading…</Empty> : alerts.data.length === 0 ? <Empty>No alerts match this filter.</Empty> : (
             <table className="table">
               <thead>
-                <tr><th>Severity</th><th>Host</th><th>Problem</th><th>Explanation</th><th>First / last seen</th>
+                <tr><th>Severity</th><th>Problem</th><th>Explanation</th><th>First / last seen</th>
                   <th>Repeats</th><th>Status</th><th>SMS</th><th>Action</th></tr>
               </thead>
               <tbody>
                 {alerts.data.map((a) => (
                   <tr key={a.id} className={a.status === "open" ? `row-${a.severity.toLowerCase()}` : ""}>
                     <td><SeverityBadge severity={a.severity} predicted={a.predicted} /></td>
-                    <td>{a.host_id}</td>
                     <td>{a.anomaly_type}</td>
                     <td className="explain">{a.explanation}{a.remediated && <div className="tiny muted">Simulated remediation recorded</div>}</td>
                     <td className="nowrap">{fmtDateTime(a.first_seen)}<br /><span className="muted">{fmtDateTime(a.last_seen)}</span></td>
@@ -93,15 +95,15 @@ export default function Alerts() {
         </Card>
       ) : (
         <Card title="Every detection (each reading that was flagged)">
+          <ErrorNote error={system.error || anomalies.error} />
           {!anomalies.data ? <Empty>Loading…</Empty> : anomalies.data.length === 0 ? <Empty>No detections yet.</Empty> : (
             <table className="table">
-              <thead><tr><th>Time</th><th>Severity</th><th>Host</th><th>Source</th><th>ML</th><th>Rule</th><th>Top feature</th><th>z</th><th>Explanation</th></tr></thead>
+              <thead><tr><th>Time</th><th>Severity</th><th>Source</th><th>ML</th><th>Rule</th><th>Top feature</th><th>z</th><th>Explanation</th></tr></thead>
               <tbody>
                 {anomalies.data.map((a) => (
                   <tr key={a.id}>
                     <td className="nowrap">{fmtDateTime(a.ts)}</td>
                     <td><SeverityBadge severity={a.severity} predicted={a.predicted} /></td>
-                    <td>{a.host_id}</td>
                     <td>{a.log_type}</td>
                     <td>{a.ml_flag ? "yes" : "-"}</td>
                     <td>{a.rule_flag ? "yes" : "-"}</td>

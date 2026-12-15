@@ -64,15 +64,20 @@ DATA_VIEWS = {
 }
 
 
-def _data_query(view_name: str, q: str | None, limit: int) -> tuple[list[dict], int]:
+def _data_query(view_name: str, q: str | None, limit: int,
+                host_id: str | None = None) -> tuple[list[dict], int]:
     definition = DATA_VIEWS.get(view_name)
     if definition is None:
         raise HTTPException(404, "Unknown data view")
-    where, params = "TRUE", []
+    filters, params = [], []
+    if host_id and "machine" in definition["columns"]:
+        filters.append("machine = %s")
+        params.append(host_id)
     if q and q.strip():
         pattern = f"%{q.strip()}%"
-        where = " OR ".join(f"{column} ILIKE %s" for column in definition["search"])
+        filters.append("(" + " OR ".join(f"{column} ILIKE %s" for column in definition["search"]) + ")")
         params.extend([pattern] * len(definition["search"]))
+    where = " AND ".join(filters) or "TRUE"
     view = definition["view"]
     total = db.query_one(f"SELECT count(*) AS total FROM {view} WHERE {where}", params)["total"]
     params.append(limit)
@@ -85,19 +90,24 @@ def _data_query(view_name: str, q: str | None, limit: int) -> tuple[list[dict], 
 
 
 @router.get("/data/counts")
-def data_counts(user: dict = Depends(get_current_user)):
-    counts = ", ".join(
-        f"(SELECT count(*) FROM {definition['view']}) AS {name}"
-        for name, definition in DATA_VIEWS.items()
-    )
-    return db.query_one(f"SELECT {counts}")
+def data_counts(host_id: str | None = Query(default=None, max_length=120),
+                user: dict = Depends(get_current_user)):
+    counts, params = [], []
+    for name, definition in DATA_VIEWS.items():
+        scope = ""
+        if host_id and "machine" in definition["columns"]:
+            scope = " WHERE machine = %s"
+            params.append(host_id)
+        counts.append(f"(SELECT count(*) FROM {definition['view']}{scope}) AS {name}")
+    return db.query_one(f"SELECT {', '.join(counts)}", params)
 
 
 @router.get("/data/{view_name}.csv")
 def download_data(view_name: str, q: str | None = None,
+                  host_id: str | None = Query(default=None, max_length=120),
                   limit: int = Query(200, ge=1, le=1000),
                   user: dict = Depends(get_current_user)):
-    rows, _ = _data_query(view_name, q, limit)
+    rows, _ = _data_query(view_name, q, limit, host_id)
     columns = DATA_VIEWS[view_name]["columns"]
     output = io.StringIO(newline="")
     writer = csv.DictWriter(output, fieldnames=columns)
@@ -112,36 +122,48 @@ def download_data(view_name: str, q: str | None = None,
 
 @router.get("/data/{view_name}")
 def get_data(view_name: str, q: str | None = None,
+             host_id: str | None = Query(default=None, max_length=120),
              limit: int = Query(200, ge=1, le=1000),
              user: dict = Depends(get_current_user)):
-    rows, total = _data_query(view_name, q, limit)
+    rows, total = _data_query(view_name, q, limit, host_id)
     return {"rows": rows, "total": total}
 
 
 @router.get("/overview")
-def overview(user: dict = Depends(get_current_user)):
+def overview(host_id: str | None = Query(default=None, max_length=120),
+             user: dict = Depends(get_current_user)):
+    host_filter = " AND host_id = %s" if host_id else ""
+    host_params = (host_id,) if host_id else ()
     hosts = db.query_one(
-        """SELECT count(*) FILTER (WHERE host_id <> 'dashboard') AS total,
-                  count(*) FILTER (WHERE host_id <> 'dashboard'
-                                   AND last_seen > now() - make_interval(secs => %s)) AS online,
-                  count(*) FILTER (WHERE host_id <> 'dashboard' AND NOT baseline_ready) AS learning
-           FROM hosts""", (config.OFFLINE_AFTER_SECONDS,))
+        f"""SELECT count(*) AS total,
+                   count(*) FILTER (
+                       WHERE last_seen > now() - make_interval(secs => %s)
+                   ) AS online,
+                   count(*) FILTER (WHERE NOT baseline_ready) AS learning
+            FROM hosts WHERE host_id <> 'dashboard'{host_filter}""",
+        (config.OFFLINE_AFTER_SECONDS, *host_params))
     open_alerts = db.query(
-        "SELECT severity, count(*) AS n FROM alerts WHERE status <> 'resolved' GROUP BY severity")
-    today = db.query_one("SELECT count(*) AS n FROM anomalies WHERE ts >= date_trunc('day', now())")
+        f"SELECT severity, count(*) AS n FROM alerts "
+        f"WHERE status <> 'resolved'{host_filter} GROUP BY severity", host_params)
+    today = db.query_one(
+        f"SELECT count(*) AS n FROM anomalies "
+        f"WHERE ts >= date_trunc('day', now()){host_filter}", host_params)
     by_hour = db.query(
-        """SELECT date_trunc('hour', ts) AS hour,
-                  count(*) FILTER (WHERE severity = 'HIGH') AS high,
-                  count(*) FILTER (WHERE severity = 'MEDIUM') AS medium,
-                  count(*) FILTER (WHERE severity = 'LOW') AS low
-           FROM anomalies WHERE ts > now() - interval '24 hours'
-           GROUP BY 1 ORDER BY 1""")
+        f"""SELECT date_trunc('hour', ts) AS hour,
+                   count(*) FILTER (WHERE severity = 'HIGH') AS high,
+                   count(*) FILTER (WHERE severity = 'MEDIUM') AS medium,
+                   count(*) FILTER (WHERE severity = 'LOW') AS low
+            FROM anomalies WHERE ts > now() - interval '24 hours'{host_filter}
+            GROUP BY 1 ORDER BY 1""", host_params)
     by_type = db.query(
-        """SELECT anomaly_type, count(*) AS n FROM anomalies WHERE ts > now() - interval '24 hours'
-           GROUP BY 1 ORDER BY 2 DESC LIMIT 8""")
+        f"""SELECT anomaly_type, count(*) AS n FROM anomalies
+            WHERE ts > now() - interval '24 hours'{host_filter}
+            GROUP BY 1 ORDER BY 2 DESC LIMIT 8""", host_params)
     logins = db.query_one(
-        """SELECT count(*) FILTER (WHERE NOT success) AS failed, count(*) FILTER (WHERE success) AS ok
-           FROM auth_events WHERE ts > now() - interval '24 hours'""")
+        f"""SELECT count(*) FILTER (WHERE NOT success) AS failed,
+                   count(*) FILTER (WHERE success) AS ok
+            FROM auth_events WHERE ts > now() - interval '24 hours'{host_filter}""",
+        host_params)
     return {
         "hosts": hosts,
         "open_alerts": {r["severity"]: r["n"] for r in open_alerts},

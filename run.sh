@@ -49,6 +49,10 @@ fi
 if ! grep -q '^ADMIN_PASSWORD=' .env; then printf 'ADMIN_PASSWORD=admin\n' >> .env; fi
 if ! grep -q '^ADMIN_NAME=' .env; then printf 'ADMIN_NAME=Administrator\n' >> .env; fi
 if ! grep -q '^ADMIN_PHONE=' .env; then printf 'ADMIN_PHONE=\n' >> .env; fi
+# Keep the host selected by this launcher available to the backend without
+# exposing or printing any other .env values.
+sed -i '/^PRIMARY_HOST=/d' .env
+printf 'PRIMARY_HOST=%s\n' "$HOST_ID" >> .env
 set -a; . ./.env; set +a
 
 # ---------- 2. Python packages for the Docker images ----------

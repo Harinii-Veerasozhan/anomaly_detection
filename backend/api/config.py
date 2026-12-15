@@ -10,6 +10,7 @@ JWT_EXPIRE_MINUTES = int(os.environ.get("JWT_EXPIRE_MINUTES", "120"))
 ALLOW_SIGNUP = os.environ.get("ALLOW_SIGNUP", "true").strip().lower() in {"1", "true", "yes", "on"}
 OFFLINE_AFTER_SECONDS = int(os.environ.get("OFFLINE_AFTER_SECONDS", "30"))
 LOG_DIR = os.environ.get("LOG_DIR", "/app/logs")
+PRIMARY_HOST = os.environ.get("PRIMARY_HOST", "").strip()
 BASELINE_TARGET = max(10, int(float(os.environ.get("BASELINE_MINUTES", "10")) * 60
                               / float(os.environ.get("AGENT_INTERVAL", "2"))))
 
