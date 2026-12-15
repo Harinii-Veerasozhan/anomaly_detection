@@ -45,6 +45,8 @@ export function toPoint(m) {
     cpu: m.cpu, mem: m.mem, disk: m.disk,
     net_in: m.net_in, net_out: m.net_out,
     resp_ms: m.resp_ms, error_count: m.error_count,
+    disk_read_kbps: m.disk_read_kbps, disk_write_kbps: m.disk_write_kbps,
+    temp_c: m.temp_c, battery_percent: m.battery_percent, cpu_per_core: m.cpu_per_core,
   };
 }
 
@@ -63,7 +65,7 @@ function mergeLogs(existing, incoming) {
   }
   return [...merged.values()]
     .sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime())
-    .slice(0, 200);
+    .slice(0, 500);
 }
 
 export function LiveProvider({ children }) {
@@ -74,6 +76,7 @@ export function LiveProvider({ children }) {
   const [latest, setLatest] = useState({});   // host -> last reading (incl. top_processes)
   const [logins, setLogins] = useState([]);   // most recent login attempts, newest first
   const [logLines, setLogLines] = useState({}); // host -> newest real log lines
+  const [logBatches, setLogBatches] = useState([]); // incoming line counts for live rate charts
   const wsRef = useRef(null);
 
   // Unresolved alerts (bell, red bar, alert feed). Reloaded whenever an alert changes.
@@ -147,10 +150,18 @@ export function LiveProvider({ children }) {
     };
 
     const onLogs = (msg) => {
+      const lines = msg.lines || [];
       setLogLines((current) => ({
         ...current,
-        [msg.host_id]: mergeLogs(current[msg.host_id] || [], [...(msg.lines || [])].reverse()),
+        [msg.host_id]: mergeLogs(current[msg.host_id] || [], [...lines].reverse()),
       }));
+      if (lines.length) {
+        const receivedAt = Date.now();
+        setLogBatches((batches) => [
+          ...batches.filter((batch) => batch.t >= receivedAt - 5 * 60 * 1000),
+          { t: receivedAt, count: lines.length },
+        ].slice(-1000));
+      }
     };
 
     const connect = () => {
@@ -193,7 +204,7 @@ export function LiveProvider({ children }) {
 
   return (
     <LiveContext.Provider value={{
-      version, active, connected, bump, series, latest, logins, logLines, seed, seedLogins, seedLogs,
+      version, active, connected, bump, series, latest, logins, logLines, logBatches, seed, seedLogins, seedLogs,
     }}>
       {children}
     </LiveContext.Provider>

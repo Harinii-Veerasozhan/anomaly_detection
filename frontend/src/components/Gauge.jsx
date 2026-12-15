@@ -25,15 +25,15 @@ function arc(cx, cy, r, start, end) {
 
 /** A 240-degree radial gauge with a live sparkline underneath. */
 export default function Gauge({ label, value, max, limit, unit = "%", digits = 1, spark = [], sparkKey }) {
-  const level = levelOf(value, limit);
+  const level = limit == null ? (value == null ? "idle" : "ok") : levelOf(value, limit);
   const color = COLORS[level];
   const START = -120;
   const SWEEP = 240;
   const v = value == null ? 0 : Math.max(0, Math.min(value, max));
   const end = START + (SWEEP * v) / max;
-  const limitAngle = START + (SWEEP * Math.min(limit, max)) / max;
-  const [lx1, ly1] = polar(100, 100, 66, limitAngle);
-  const [lx2, ly2] = polar(100, 100, 92, limitAngle);
+  const limitAngle = limit == null ? null : START + (SWEEP * Math.min(limit, max)) / max;
+  const [lx1, ly1] = limitAngle == null ? [] : polar(100, 100, 66, limitAngle);
+  const [lx2, ly2] = limitAngle == null ? [] : polar(100, 100, 92, limitAngle);
   const gid = `g-${label.replace(/\W/g, "")}`;
   const shown = value == null ? "–" : Number(value).toFixed(digits);
 
@@ -41,7 +41,7 @@ export default function Gauge({ label, value, max, limit, unit = "%", digits = 1
     <div className={`gauge-card ${level === "high" ? "g-high" : level === "warn" ? "g-warn" : ""}`}>
       <div className="gauge-head">
         <span className="gauge-label">{label}</span>
-        <span className="gauge-limit">limit {limit}{unit.trim()}</span>
+        {limit != null && <span className="gauge-limit">limit {limit}{unit.trim()}</span>}
       </div>
       <svg viewBox="0 0 200 165" className="gauge-svg" role="img" aria-label={`${label} ${shown}${unit}`}>
         <defs>
@@ -55,7 +55,7 @@ export default function Gauge({ label, value, max, limit, unit = "%", digits = 1
           <path d={arc(100, 100, 80, START, Math.max(end, START + 0.5))} stroke={`url(#${gid})`} strokeWidth="14" fill="none"
                 strokeLinecap="round"  />
         )}
-        <line x1={lx1} y1={ly1} x2={lx2} y2={ly2} stroke="#dc2626" strokeWidth="2.5" strokeDasharray="3 2" />
+        {limitAngle != null && <line x1={lx1} y1={ly1} x2={lx2} y2={ly2} stroke="#dc2626" strokeWidth="2.5" strokeDasharray="3 2" />}
         <text x="100" y="104" textAnchor="middle" className="gauge-value">{shown}</text>
         <text x="100" y="126" textAnchor="middle" className="gauge-unit">{unit.trim()}</text>
       </svg>
@@ -69,7 +69,7 @@ export default function Gauge({ label, value, max, limit, unit = "%", digits = 1
               </linearGradient>
             </defs>
             <YAxis hide domain={[0, "dataMax"]} />
-            <Area type="monotone" dataKey={sparkKey} stroke={color} strokeWidth={1.8} fill={`url(#${gid}-s)`}
+            <Area type="monotone" dataKey={sparkKey} stroke={color} strokeWidth={2.5} fill={`url(#${gid}-s)`}
                   isAnimationActive={false} dot={false} connectNulls />
           </AreaChart>
         </ResponsiveContainer>
