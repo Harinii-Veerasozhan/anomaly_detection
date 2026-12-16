@@ -4,7 +4,7 @@ import {
   Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer,
   Tooltip, XAxis, YAxis,
 } from "recharts";
-import { api, getToken } from "../api.js";
+import { API_BASE, api, getToken } from "../api.js";
 import { usePoll } from "../util.js";
 import "./Reports.css";
 
@@ -152,7 +152,7 @@ export default function Data() {
       const params = new URLSearchParams(rangeQuery);
       if (debouncedSearch) params.set("q", debouncedSearch);
       if (active === "logs") params.set("include_info", String(showInfo));
-      const response = await fetch(`/api/reports/${active}.csv?${params.toString()}`, {
+      const response = await fetch(`${API_BASE}/api/reports/${active}.csv?${params.toString()}`, {
         headers: { Authorization: `Bearer ${getToken() || ""}` },
       });
       if (!response.ok) {

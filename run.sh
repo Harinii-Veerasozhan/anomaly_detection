@@ -113,7 +113,7 @@ sleep 3
 
 # ---------- 6. make the dashboard reachable from other devices (Codespaces) ----------
 if [ -n "${CODESPACE_NAME:-}" ]; then
-  gh codespace ports visibility 3000:public -c "$CODESPACE_NAME" >/dev/null 2>&1 || true
+  gh codespace ports visibility 8000:public 3000:public -c "$CODESPACE_NAME" >/dev/null 2>&1 || true
   base="https://${CODESPACE_NAME}-PORT.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}"
   url() { echo "${base/PORT/$1}"; }
 else
@@ -126,6 +126,7 @@ cat <<INFO
   EVERYTHING IS RUNNING
 =====================================================================
   Dashboard ........ $(url 3000)
+  Backend URL for Netlify (VITE_API_URL): $(url 8000)
   Host ............. ${HOST_ID}
 $(if [[ "$ADMIN_MSG" == *"already exists"* ]]; then
     echo "      login: the account you already created"

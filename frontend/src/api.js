@@ -1,4 +1,5 @@
 // Small fetch wrapper. The token is kept in sessionStorage (cleared when the tab closes).
+export const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 const TOKEN_KEY = "anomaly_token";
 
 export function getToken() {
@@ -19,7 +20,7 @@ export async function api(path, { method = "GET", body } = {}) {
   const headers = { "Content-Type": "application/json" };
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${API_BASE}/api${path}`, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -41,6 +42,10 @@ export async function api(path, { method = "GET", body } = {}) {
 }
 
 export function wsUrl() {
+  if (API_BASE) {
+    const protocol = API_BASE.replace(/^http/, "ws");
+    return `${protocol}/api/ws?token=${encodeURIComponent(getToken() || "")}`;
+  }
   const proto = window.location.protocol === "https:" ? "wss" : "ws";
   return `${proto}://${window.location.host}/api/ws?token=${encodeURIComponent(getToken() || "")}`;
 }
