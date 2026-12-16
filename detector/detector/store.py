@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 
 from .grouping import decide
+from .rollup import minute_bucket, rollup_metrics
 
 log = logging.getLogger("detector.store")
 
@@ -16,7 +17,10 @@ class Store:
     def __init__(self, dsn: str):
         self.dsn = dsn
         self.conn = None
+        self.pending_rollups: dict[tuple[str, datetime], list[dict]] = {}
+        self.flushed_rollups: set[tuple[str, datetime]] = set()
         self.connect()
+        self.rebuild_recent_minute_rollups()
 
     def connect(self, retries: int = 60) -> None:
         import psycopg2
@@ -39,13 +43,49 @@ class Store:
         return self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
     def commit(self) -> None:
+        self.flush_completed_rollups()
         self.conn.commit()
+        for key in self.flushed_rollups:
+            self.pending_rollups.pop(key, None)
+        self.flushed_rollups.clear()
 
     def rollback(self) -> None:
         try:
             self.conn.rollback()
+            self.flushed_rollups.clear()
         except Exception:
             self.connect()
+
+    def rebuild_recent_minute_rollups(self) -> None:
+        with self.cursor() as cur:
+            cur.execute(
+                """INSERT INTO metrics_minute
+                   (host_id, minute, cpu_avg, cpu_max, cpu_count, mem_avg, mem_max, mem_count,
+                    disk_avg, disk_max, disk_count, net_in_avg, net_in_max, net_in_count,
+                    net_out_avg, net_out_max, net_out_count, resp_ms_avg, resp_ms_max,
+                    error_count_max, sample_count, resp_ms_count)
+                   SELECT host_id, date_trunc('minute', ts), avg(cpu), max(cpu), count(cpu),
+                          avg(mem), max(mem), count(mem), avg(disk), max(disk), count(disk),
+                          avg(net_in), max(net_in), count(net_in), avg(net_out), max(net_out),
+                          count(net_out), avg(resp_ms), max(resp_ms), max(error_count),
+                          count(*), count(resp_ms)
+                   FROM metrics
+                   WHERE ts >= date_trunc('minute', now() - interval '23 hours')
+                   GROUP BY host_id, date_trunc('minute', ts)
+                   ON CONFLICT (host_id, minute) DO UPDATE SET
+                     cpu_avg = EXCLUDED.cpu_avg, cpu_max = EXCLUDED.cpu_max,
+                     cpu_count = EXCLUDED.cpu_count,
+                     mem_avg = EXCLUDED.mem_avg, mem_max = EXCLUDED.mem_max, mem_count = EXCLUDED.mem_count,
+                     disk_avg = EXCLUDED.disk_avg, disk_max = EXCLUDED.disk_max, disk_count = EXCLUDED.disk_count,
+                     net_in_avg = EXCLUDED.net_in_avg, net_in_max = EXCLUDED.net_in_max,
+                     net_in_count = EXCLUDED.net_in_count,
+                     net_out_avg = EXCLUDED.net_out_avg, net_out_max = EXCLUDED.net_out_max,
+                     net_out_count = EXCLUDED.net_out_count,
+                     resp_ms_avg = EXCLUDED.resp_ms_avg, resp_ms_max = EXCLUDED.resp_ms_max,
+                     error_count_max = EXCLUDED.error_count_max, sample_count = EXCLUDED.sample_count,
+                     resp_ms_count = EXCLUDED.resp_ms_count"""
+            )
+        self.conn.commit()
 
     # ---------- reads ----------
     def thresholds(self) -> dict:
@@ -76,14 +116,99 @@ class Store:
                  r.get("battery_percent")))
             cur.execute("UPDATE hosts SET last_seen = GREATEST(COALESCE(last_seen, %s), %s) WHERE host_id = %s",
                         (r["ts"], r["ts"], r["host_id"]))
+        bucket = minute_bucket(r["ts"])
+        key = (r["host_id"], bucket)
+        for pending_key in list(self.pending_rollups):
+            if pending_key[1] < bucket:
+                self._write_minute_rollup(pending_key)
+        self.pending_rollups.setdefault(key, []).append(r)
+
+    def _write_minute_rollup(self, key: tuple[str, datetime]) -> None:
+        if key in self.flushed_rollups:
+            return
+        records = self.pending_rollups.get(key)
+        if not records:
+            return
+        values = rollup_metrics(records)
+        with self.cursor() as cur:
+            cur.execute(
+                """INSERT INTO metrics_minute
+                   (host_id, minute, cpu_avg, cpu_max, cpu_count, mem_avg, mem_max, mem_count,
+                    disk_avg, disk_max, disk_count, net_in_avg, net_in_max, net_in_count,
+                    net_out_avg, net_out_max, net_out_count, resp_ms_avg, resp_ms_max,
+                    error_count_max, sample_count, resp_ms_count)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                           %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (host_id, minute) DO UPDATE SET
+                     cpu_avg = CASE WHEN metrics_minute.cpu_count + EXCLUDED.cpu_count = 0 THEN NULL
+                       ELSE (COALESCE(metrics_minute.cpu_avg, 0) * metrics_minute.cpu_count
+                             + COALESCE(EXCLUDED.cpu_avg, 0) * EXCLUDED.cpu_count)
+                            / (metrics_minute.cpu_count + EXCLUDED.cpu_count) END,
+                     cpu_max = GREATEST(metrics_minute.cpu_max, EXCLUDED.cpu_max),
+                     cpu_count = metrics_minute.cpu_count + EXCLUDED.cpu_count,
+                     mem_avg = CASE WHEN metrics_minute.mem_count + EXCLUDED.mem_count = 0 THEN NULL
+                       ELSE (COALESCE(metrics_minute.mem_avg, 0) * metrics_minute.mem_count
+                             + COALESCE(EXCLUDED.mem_avg, 0) * EXCLUDED.mem_count)
+                            / (metrics_minute.mem_count + EXCLUDED.mem_count) END,
+                     mem_max = GREATEST(metrics_minute.mem_max, EXCLUDED.mem_max),
+                     mem_count = metrics_minute.mem_count + EXCLUDED.mem_count,
+                     disk_avg = CASE WHEN metrics_minute.disk_count + EXCLUDED.disk_count = 0 THEN NULL
+                       ELSE (COALESCE(metrics_minute.disk_avg, 0) * metrics_minute.disk_count
+                             + COALESCE(EXCLUDED.disk_avg, 0) * EXCLUDED.disk_count)
+                            / (metrics_minute.disk_count + EXCLUDED.disk_count) END,
+                     disk_max = GREATEST(metrics_minute.disk_max, EXCLUDED.disk_max),
+                     disk_count = metrics_minute.disk_count + EXCLUDED.disk_count,
+                     net_in_avg = CASE WHEN metrics_minute.net_in_count + EXCLUDED.net_in_count = 0 THEN NULL
+                       ELSE (COALESCE(metrics_minute.net_in_avg, 0) * metrics_minute.net_in_count
+                             + COALESCE(EXCLUDED.net_in_avg, 0) * EXCLUDED.net_in_count)
+                            / (metrics_minute.net_in_count + EXCLUDED.net_in_count) END,
+                     net_in_max = GREATEST(metrics_minute.net_in_max, EXCLUDED.net_in_max),
+                     net_in_count = metrics_minute.net_in_count + EXCLUDED.net_in_count,
+                     net_out_avg = CASE WHEN metrics_minute.net_out_count + EXCLUDED.net_out_count = 0 THEN NULL
+                       ELSE (COALESCE(metrics_minute.net_out_avg, 0) * metrics_minute.net_out_count
+                             + COALESCE(EXCLUDED.net_out_avg, 0) * EXCLUDED.net_out_count)
+                            / (metrics_minute.net_out_count + EXCLUDED.net_out_count) END,
+                     net_out_max = GREATEST(metrics_minute.net_out_max, EXCLUDED.net_out_max),
+                     net_out_count = metrics_minute.net_out_count + EXCLUDED.net_out_count,
+                     resp_ms_avg = CASE
+                       WHEN metrics_minute.resp_ms_count + EXCLUDED.resp_ms_count = 0 THEN NULL
+                       ELSE (COALESCE(metrics_minute.resp_ms_avg, 0) * metrics_minute.resp_ms_count
+                             + COALESCE(EXCLUDED.resp_ms_avg, 0) * EXCLUDED.resp_ms_count)
+                            / (metrics_minute.resp_ms_count + EXCLUDED.resp_ms_count)
+                     END,
+                     resp_ms_max = GREATEST(metrics_minute.resp_ms_max, EXCLUDED.resp_ms_max),
+                     error_count_max = GREATEST(metrics_minute.error_count_max, EXCLUDED.error_count_max),
+                     sample_count = metrics_minute.sample_count + EXCLUDED.sample_count,
+                     resp_ms_count = metrics_minute.resp_ms_count + EXCLUDED.resp_ms_count""",
+                (key[0], key[1], values["cpu_avg"], values["cpu_max"], values["cpu_count"],
+                 values["mem_avg"], values["mem_max"], values["mem_count"],
+                 values["disk_avg"], values["disk_max"], values["disk_count"],
+                 values["net_in_avg"], values["net_in_max"], values["net_in_count"],
+                 values["net_out_avg"], values["net_out_max"], values["net_out_count"],
+                 values["resp_ms_avg"], values["resp_ms_max"], values["error_count_max"],
+                 values["sample_count"], values["resp_ms_count"]),
+            )
+        self.flushed_rollups.add(key)
+
+    def flush_completed_rollups(self, now: datetime | None = None) -> None:
+        cutoff = minute_bucket(now or datetime.now(timezone.utc))
+        for key in list(self.pending_rollups):
+            if key[1] < cutoff:
+                self._write_minute_rollup(key)
+
+    def flush_all_rollups(self) -> None:
+        for key in list(self.pending_rollups):
+            self._write_minute_rollup(key)
+        self.commit()
 
     def insert_auth(self, r: dict) -> None:
         with self.cursor() as cur:
             cur.execute(
-                """INSERT INTO auth_events (host_id, ts, username, source_ip, success, source)
-                   VALUES (%s, %s, %s, %s, %s, %s)""",
-                (r["host_id"], r["ts"], r.get("username"), r.get("source_ip"), bool(r.get("success")),
-                 r.get("source")))
+                """INSERT INTO auth_events (event_id, host_id, ts, username, source_ip, success, source)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (event_id) WHERE event_id IS NOT NULL DO NOTHING""",
+                (r.get("event_id"), r["host_id"], r["ts"], r.get("username"), r.get("source_ip"),
+                 bool(r.get("success")), r.get("source")))
             if r["host_id"] == "dashboard":
                 cur.execute("UPDATE hosts SET last_seen = %s WHERE host_id = 'dashboard'", (r["ts"],))
 
@@ -151,7 +276,14 @@ class Store:
 
     def cleanup(self) -> None:
         with self.cursor() as cur:
-            cur.execute("DELETE FROM metrics WHERE ts < now() - interval '7 days'")
+            cur.execute("DELETE FROM metrics WHERE ts < now() - interval '24 hours'")
             cur.execute("DELETE FROM auth_events WHERE ts < now() - interval '30 days'")
-            cur.execute("DELETE FROM logs WHERE ts < now() - interval '2 days'")
+            cur.execute("DELETE FROM metrics_minute WHERE minute < now() - interval '90 days'")
+            cur.execute(
+                """DELETE FROM logs
+                   WHERE (upper(coalesce(level, '')) IN ('INFO', 'DEBUG')
+                          AND ts < now() - interval '24 hours')
+                      OR (upper(coalesce(level, '')) NOT IN ('INFO', 'DEBUG')
+                          AND ts < now() - interval '30 days')"""
+            )
         self.commit()

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Link, NavLink } from "react-router-dom";
+import toast from "react-hot-toast";
 import { useAuth } from "../auth.jsx";
 import { useLive } from "../live.jsx";
 
@@ -16,6 +17,13 @@ export default function Layout({ children }) {
   const { active } = useLive();
   const [bellOpen, setBellOpen] = useState(false);
   const openCount = active.filter((alert) => alert.status === "open").length;
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } catch (error) {
+      toast.error(`Could not record logout: ${error.message}`);
+    }
+  };
 
   return (
     <div className="shell">
@@ -61,7 +69,7 @@ export default function Layout({ children }) {
             )}
           </div>
           <span className="user-chip"><b>{user.name}</b></span>
-          <button className="btn btn-ghost btn-small" onClick={logout}>Log out</button>
+          <button className="btn btn-ghost btn-small" onClick={handleLogout}>Log out</button>
         </div>
       </header>
 

@@ -7,22 +7,30 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const logout = useCallback(() => {
+  const clearAuth = useCallback(() => {
     setToken(null);
     setUser(null);
   }, []);
 
+  const logout = useCallback(async () => {
+    try {
+      if (getToken()) await api("/auth/logout", { method: "POST" });
+    } finally {
+      clearAuth();
+    }
+  }, [clearAuth]);
+
   useEffect(() => {
-    setUnauthorizedHandler(logout);
+    setUnauthorizedHandler(clearAuth);
     if (!getToken()) {
       setLoading(false);
       return;
     }
     api("/auth/me")
       .then(setUser)
-      .catch(() => logout())
+      .catch(() => clearAuth())
       .finally(() => setLoading(false));
-  }, [logout]);
+  }, [clearAuth]);
 
   const login = async (email, password) => {
     const res = await api("/auth/login", { method: "POST", body: { email, password } });

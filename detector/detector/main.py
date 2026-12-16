@@ -227,32 +227,37 @@ class Detector:
         consumer.subscribe([TOPIC_METRICS, TOPIC_AUTH])
         log.info("Consuming %s and %s from %s", TOPIC_METRICS, TOPIC_AUTH, KAFKA_BOOTSTRAP)
         last_tick = last_forecast = last_refresh = last_cleanup = time.time()
-        while self.running:
-            msg = consumer.poll(1.0)
-            if msg is not None:
-                if msg.error():
-                    if msg.error().code() != KafkaError._PARTITION_EOF:
-                        log.error("Kafka error: %s", msg.error())
-                else:
-                    self.handle(msg.topic(), msg.value())
-            now = time.time()
+        try:
+            while self.running:
+                msg = consumer.poll(1.0)
+                if msg is not None:
+                    if msg.error():
+                        if msg.error().code() != KafkaError._PARTITION_EOF:
+                            log.error("Kafka error: %s", msg.error())
+                    else:
+                        self.handle(msg.topic(), msg.value())
+                now = time.time()
+                try:
+                    if now - last_tick >= TICK_SECONDS:
+                        self.tick(now)
+                        last_tick = now
+                    if now - last_forecast >= FORECAST_EVERY:
+                        self.forecast(now)
+                        last_forecast = now
+                    if now - last_refresh >= REFRESH_EVERY:
+                        self._refresh()
+                        last_refresh = now
+                    if now - last_cleanup >= CLEANUP_EVERY:
+                        self.store.cleanup()
+                        last_cleanup = now
+                except Exception:
+                    log.exception("ERROR in periodic task")
+                    self.store.rollback()
+        finally:
             try:
-                if now - last_tick >= TICK_SECONDS:
-                    self.tick(now)
-                    last_tick = now
-                if now - last_forecast >= FORECAST_EVERY:
-                    self.forecast(now)
-                    last_forecast = now
-                if now - last_refresh >= REFRESH_EVERY:
-                    self._refresh()
-                    last_refresh = now
-                if now - last_cleanup >= CLEANUP_EVERY:
-                    self.store.cleanup()
-                    last_cleanup = now
-            except Exception:
-                log.exception("ERROR in periodic task")
-                self.store.rollback()
-        consumer.close()
+                consumer.close()
+            finally:
+                self.store.flush_all_rollups()
 
     def handle(self, topic: str, value: bytes) -> None:
         try:

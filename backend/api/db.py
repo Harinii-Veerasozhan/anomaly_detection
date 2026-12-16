@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+import uuid
 from contextlib import contextmanager
 
 import psycopg2
@@ -68,6 +69,38 @@ def executemany(sql: str, params: list[tuple]) -> int:
         return cur.rowcount
 
 
+def stream(sql: str, params=None, chunk_size: int = 1000):
+    """Yield query rows in bounded batches using a server-side cursor."""
+    if _pool is None:
+        raise RuntimeError("Database pool is not initialized")
+    conn = _pool.getconn()
+    cursor = None
+    completed = False
+    try:
+        cursor = conn.cursor(
+            name=f"stream_{uuid.uuid4().hex}",
+            cursor_factory=psycopg2.extras.RealDictCursor,
+        )
+        cursor.itersize = chunk_size
+        cursor.execute(sql, params)
+        while rows := cursor.fetchmany(chunk_size):
+            for row in rows:
+                yield dict(row)
+        completed = True
+    finally:
+        try:
+            if cursor is not None and not cursor.closed:
+                cursor.close()
+        finally:
+            try:
+                if completed:
+                    conn.commit()
+                else:
+                    conn.rollback()
+            finally:
+                _pool.putconn(conn)
+
+
 def audit(user_id: int | None, action: str, details: str = "", ip: str | None = None) -> None:
     execute("INSERT INTO audit_log (user_id, action, details, ip) VALUES (%s, %s, %s, %s)",
             (user_id, action, details, ip))
@@ -90,10 +123,75 @@ MIGRATIONS = [
         ts TIMESTAMPTZ NOT NULL,
         source TEXT,
         level TEXT,
-        message TEXT
+        message TEXT,
+        repeat_count INTEGER NOT NULL DEFAULT 1
     )""",
+    "ALTER TABLE logs ADD COLUMN IF NOT EXISTS repeat_count INTEGER NOT NULL DEFAULT 1",
     "CREATE INDEX IF NOT EXISTS idx_logs_host_ts ON logs (host_id, ts DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_logs_ts ON logs (ts DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_logs_level_ts ON logs (level, ts DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_logs_dedupe ON logs (host_id, source, ts DESC)",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen TIMESTAMPTZ",
+    "CREATE INDEX IF NOT EXISTS idx_users_created_at ON users (created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_users_last_login ON users (last_login DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_users_last_seen ON users (last_seen DESC)",
+    "ALTER TABLE auth_events ADD COLUMN IF NOT EXISTS event_id TEXT",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_event_id ON auth_events (event_id) WHERE event_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS idx_auth_success_ts ON auth_events (success, ts DESC)",
+    """CREATE TABLE IF NOT EXISTS metrics_minute (
+        host_id TEXT NOT NULL REFERENCES hosts(host_id) ON DELETE CASCADE,
+        minute TIMESTAMPTZ NOT NULL,
+        cpu_avg REAL,
+        cpu_max REAL,
+        cpu_count INTEGER NOT NULL DEFAULT 0,
+        mem_avg REAL,
+        mem_max REAL,
+        mem_count INTEGER NOT NULL DEFAULT 0,
+        disk_avg REAL,
+        disk_max REAL,
+        disk_count INTEGER NOT NULL DEFAULT 0,
+        net_in_avg REAL,
+        net_in_max REAL,
+        net_in_count INTEGER NOT NULL DEFAULT 0,
+        net_out_avg REAL,
+        net_out_max REAL,
+        net_out_count INTEGER NOT NULL DEFAULT 0,
+        resp_ms_avg REAL,
+        resp_ms_max REAL,
+        error_count_max INTEGER,
+        sample_count INTEGER NOT NULL DEFAULT 1,
+        resp_ms_count INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (host_id, minute)
+    )""",
+    "ALTER TABLE metrics_minute ADD COLUMN IF NOT EXISTS cpu_count INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE metrics_minute ADD COLUMN IF NOT EXISTS mem_count INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE metrics_minute ADD COLUMN IF NOT EXISTS disk_max REAL",
+    "ALTER TABLE metrics_minute ADD COLUMN IF NOT EXISTS disk_count INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE metrics_minute ADD COLUMN IF NOT EXISTS net_in_max REAL",
+    "ALTER TABLE metrics_minute ADD COLUMN IF NOT EXISTS net_in_count INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE metrics_minute ADD COLUMN IF NOT EXISTS net_out_max REAL",
+    "ALTER TABLE metrics_minute ADD COLUMN IF NOT EXISTS net_out_count INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE metrics_minute ADD COLUMN IF NOT EXISTS resp_ms_max REAL",
+    """UPDATE metrics_minute SET cpu_count = sample_count
+       WHERE cpu_count = 0 AND cpu_avg IS NOT NULL""",
+    """UPDATE metrics_minute SET mem_count = sample_count
+       WHERE mem_count = 0 AND mem_avg IS NOT NULL""",
+    """UPDATE metrics_minute SET disk_count = sample_count
+       WHERE disk_count = 0 AND disk_avg IS NOT NULL""",
+    """UPDATE metrics_minute SET net_in_count = sample_count
+       WHERE net_in_count = 0 AND net_in_avg IS NOT NULL""",
+    """UPDATE metrics_minute SET net_out_count = sample_count
+       WHERE net_out_count = 0 AND net_out_avg IS NOT NULL""",
+    "CREATE INDEX IF NOT EXISTS idx_metrics_minute_time ON metrics_minute (minute DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_anomalies_severity_ts ON anomalies (severity, ts DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_alerts_severity_time ON alerts (severity, last_seen DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_alerts_last_seen ON alerts (last_seen DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_notifications_log_sent_at ON notifications_log (sent_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_remediation_actions_ts ON remediation_actions (ts DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_remediation_actions_host ON remediation_actions (host_id, ts DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_blocked_entities_ts ON blocked_entities (ts DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_blocked_entities_host ON blocked_entities (host_id, ts DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_audit_log_user_action ON audit_log (user_id, action)",
     "UPDATE users SET approved = TRUE WHERE approved = FALSE",
     """CREATE OR REPLACE VIEW v_users AS
        SELECT name, email, COALESCE(last_seen >= now() - interval '5 minutes', FALSE) AS online,
@@ -111,12 +209,13 @@ MIGRATIONS = [
        FROM alerts a
        ORDER BY time DESC""",
     """CREATE OR REPLACE VIEW v_readings AS
-       SELECT m.ts AS time, m.host_id AS machine, m.cpu, m.mem, m.disk, m.resp_ms,
-              m.error_count, m.net_in, m.net_out
-       FROM metrics m
+       SELECT m.minute AS time, m.host_id AS machine, m.cpu_avg AS cpu, m.mem_avg AS mem,
+              m.disk_avg AS disk, m.resp_ms_avg AS resp_ms, m.error_count_max AS error_count,
+              m.net_in_avg AS net_in, m.net_out_avg AS net_out
+       FROM metrics_minute m
        ORDER BY time DESC""",
     """CREATE OR REPLACE VIEW v_logs AS
-       SELECT l.ts AS time, l.host_id AS machine, l.source, l.level, l.message
+       SELECT l.ts AS time, l.host_id AS machine, l.source, l.level, l.message, l.repeat_count
        FROM logs l
        ORDER BY time DESC""",
     """CREATE OR REPLACE VIEW v_machines AS

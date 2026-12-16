@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 
 from . import config, db, kafka_producer, live
 from .logging_setup import setup_logging
-from .routers import auth, data, hosts, logs, users
+from .routers import auth, data, hosts, logs, reports, users
 from .security import get_current_user, user_from_token
 
 setup_logging()
@@ -69,6 +69,7 @@ app.include_router(users.router)
 app.include_router(hosts.router)
 app.include_router(logs.router)
 app.include_router(data.router)
+app.include_router(reports.router)
 
 
 @app.get("/api/health", tags=["health"])

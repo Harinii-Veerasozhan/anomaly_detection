@@ -7,14 +7,49 @@ import math
 from datetime import datetime, timezone
 from typing import Literal
 
+import psycopg2.extras
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from .. import config, db, kafka_producer, live
 from ..security import client_ip, get_current_user, hash_api_key, new_api_key
+from ..storage_helpers import DEDUPLICATED_LOG_LEVELS, should_deduplicate_log
 
 router = APIRouter(prefix="/api", tags=["hosts"])
 log = logging.getLogger("backend.hosts")
+
+
+def _store_log_line(host_id: str, ts: str, source: str, level: str, message: str) -> None:
+    with db.get_conn() as conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        if level.upper() in DEDUPLICATED_LOG_LEVELS:
+            dedupe_key = json.dumps([host_id, source, message], ensure_ascii=False)
+            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (dedupe_key,))
+            cur.execute(
+                """SELECT id, ts, source, level, message FROM logs
+                   WHERE host_id = %s AND source IS NOT DISTINCT FROM %s AND message = %s
+                     AND upper(level) IN ('INFO', 'DEBUG')
+                     AND ts >= %s::timestamptz - interval '60 seconds'
+                     AND ts <= %s::timestamptz
+                   ORDER BY ts DESC, id DESC LIMIT 1 FOR UPDATE""",
+                (host_id, source, message, ts, ts),
+            )
+            previous = cur.fetchone()
+            if previous and should_deduplicate_log(
+                level, previous["ts"], ts,
+                same_source=previous["source"] == source,
+                same_message=previous["message"] == message,
+            ):
+                cur.execute(
+                    "UPDATE logs SET ts = %s, repeat_count = repeat_count + 1 WHERE id = %s",
+                    (ts, previous["id"]),
+                )
+                return
+        cur.execute(
+            """INSERT INTO logs (host_id, ts, source, level, message, repeat_count)
+               VALUES (%s, %s, %s, %s, %s, 1)""",
+            (host_id, ts, source, level, message),
+        )
+
 
 HOSTS_SQL = """
 SELECT h.host_id, h.hostname, h.os, h.baseline_ready, h.baseline_samples, h.created_at, h.last_seen,
@@ -198,7 +233,6 @@ def ingest(body: IngestIn, request: Request, x_api_key: str = Header(default="")
     host_id = host["host_id"]
     received = datetime.now(timezone.utc).isoformat()
     published = 0
-    log_rows = []
     log_lines = []
     for rec in body.records:
         data = rec.model_dump()
@@ -214,7 +248,7 @@ def ingest(body: IngestIn, request: Request, x_api_key: str = Header(default="")
                 "level": rec.level,
                 "message": rec.message,
             }
-            log_rows.append((host_id, received, rec.source, rec.level, rec.message))
+            _store_log_line(host_id, received, rec.source, rec.level, rec.message)
             log_lines.append(line)
             published += 1
             continue
@@ -226,10 +260,7 @@ def ingest(body: IngestIn, request: Request, x_api_key: str = Header(default="")
         # Push straight to open dashboards as well, so the graphs move in real time.
         live.publish({"type": "metric" if rec.kind == "metrics" else "auth", "host_id": host_id, "data": data})
         published += 1
-    if log_rows:
-        db.executemany(
-            "INSERT INTO logs (host_id, ts, source, level, message) VALUES (%s, %s, %s, %s, %s)",
-            log_rows)
+    if log_lines:
         live.publish({"type": "logs", "host_id": host_id, "lines": log_lines})
     sysinfo = body.system or SystemInfo()
     db.execute(

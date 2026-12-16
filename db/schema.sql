@@ -18,6 +18,9 @@ CREATE TABLE users (
     last_login    TIMESTAMPTZ,
     last_seen     TIMESTAMPTZ
 );
+CREATE INDEX idx_users_created_at ON users (created_at DESC);
+CREATE INDEX idx_users_last_login ON users (last_login DESC);
+CREATE INDEX idx_users_last_seen ON users (last_seen DESC);
 
 -- ---------------------------------------------------------------
 -- Monitored machines. Each agent authenticates with its own API key.
@@ -68,17 +71,22 @@ CREATE TABLE metrics (
 CREATE INDEX idx_metrics_host_ts ON metrics (host_id, ts DESC);
 
 CREATE TABLE logs (
-    id       BIGSERIAL PRIMARY KEY,
-    host_id  TEXT NOT NULL REFERENCES hosts(host_id) ON DELETE CASCADE,
-    ts       TIMESTAMPTZ NOT NULL,
-    source   TEXT,
-    level    TEXT,
-    message  TEXT
+    id           BIGSERIAL PRIMARY KEY,
+    host_id      TEXT NOT NULL REFERENCES hosts(host_id) ON DELETE CASCADE,
+    ts           TIMESTAMPTZ NOT NULL,
+    source       TEXT,
+    level        TEXT,
+    message      TEXT,
+    repeat_count INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX idx_logs_host_ts ON logs (host_id, ts DESC);
+CREATE INDEX idx_logs_ts ON logs (ts DESC);
+CREATE INDEX idx_logs_level_ts ON logs (level, ts DESC);
+CREATE INDEX idx_logs_dedupe ON logs (host_id, source, ts DESC);
 
 CREATE TABLE auth_events (
     id         BIGSERIAL PRIMARY KEY,
+    event_id   TEXT,
     host_id    TEXT NOT NULL REFERENCES hosts(host_id) ON DELETE CASCADE,
     ts         TIMESTAMPTZ NOT NULL,
     username   TEXT,
@@ -88,6 +96,35 @@ CREATE TABLE auth_events (
 );
 CREATE INDEX idx_auth_host_ts ON auth_events (host_id, ts DESC);
 CREATE INDEX idx_auth_ts ON auth_events (ts DESC);
+CREATE INDEX idx_auth_event_id ON auth_events (event_id) WHERE event_id IS NOT NULL;
+CREATE INDEX idx_auth_success_ts ON auth_events (success, ts DESC);
+
+CREATE TABLE metrics_minute (
+    host_id        TEXT NOT NULL REFERENCES hosts(host_id) ON DELETE CASCADE,
+    minute         TIMESTAMPTZ NOT NULL,
+    cpu_avg        REAL,
+    cpu_max        REAL,
+    cpu_count      INTEGER NOT NULL DEFAULT 0,
+    mem_avg        REAL,
+    mem_max        REAL,
+    mem_count      INTEGER NOT NULL DEFAULT 0,
+    disk_avg       REAL,
+    disk_max       REAL,
+    disk_count     INTEGER NOT NULL DEFAULT 0,
+    net_in_avg     REAL,
+    net_in_max     REAL,
+    net_in_count   INTEGER NOT NULL DEFAULT 0,
+    net_out_avg    REAL,
+    net_out_max    REAL,
+    net_out_count  INTEGER NOT NULL DEFAULT 0,
+    resp_ms_avg    REAL,
+    resp_ms_max    REAL,
+    error_count_max INTEGER,
+    sample_count   INTEGER NOT NULL DEFAULT 1,
+    resp_ms_count  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (host_id, minute)
+);
+CREATE INDEX idx_metrics_minute_time ON metrics_minute (minute DESC);
 
 -- ---------------------------------------------------------------
 -- Detection results
@@ -110,6 +147,7 @@ CREATE TABLE anomalies (
 );
 CREATE INDEX idx_anomalies_host_ts ON anomalies (host_id, ts DESC);
 CREATE INDEX idx_anomalies_ts ON anomalies (ts DESC);
+CREATE INDEX idx_anomalies_severity_ts ON anomalies (severity, ts DESC);
 
 CREATE TABLE alerts (
     id            BIGSERIAL PRIMARY KEY,
@@ -132,6 +170,8 @@ CREATE TABLE alerts (
 );
 CREATE INDEX idx_alerts_status ON alerts (status, last_seen DESC);
 CREATE INDEX idx_alerts_group ON alerts (host_id, anomaly_type, status);
+CREATE INDEX idx_alerts_severity_time ON alerts (severity, last_seen DESC);
+CREATE INDEX idx_alerts_last_seen ON alerts (last_seen DESC);
 
 -- ---------------------------------------------------------------
 -- Response
@@ -148,6 +188,7 @@ CREATE TABLE notifications_log (
     success   BOOLEAN NOT NULL,
     error     TEXT
 );
+CREATE INDEX idx_notifications_log_sent_at ON notifications_log (sent_at DESC);
 
 CREATE TABLE remediation_actions (
     id         BIGSERIAL PRIMARY KEY,
@@ -158,6 +199,8 @@ CREATE TABLE remediation_actions (
     ts         TIMESTAMPTZ NOT NULL DEFAULT now(),
     simulated  BOOLEAN NOT NULL DEFAULT TRUE
 );
+CREATE INDEX idx_remediation_actions_ts ON remediation_actions (ts DESC);
+CREATE INDEX idx_remediation_actions_host ON remediation_actions (host_id, ts DESC);
 
 CREATE TABLE blocked_entities (
     id           BIGSERIAL PRIMARY KEY,
@@ -168,6 +211,8 @@ CREATE TABLE blocked_entities (
     ts           TIMESTAMPTZ NOT NULL DEFAULT now(),
     simulated    BOOLEAN NOT NULL DEFAULT TRUE
 );
+CREATE INDEX idx_blocked_entities_ts ON blocked_entities (ts DESC);
+CREATE INDEX idx_blocked_entities_host ON blocked_entities (host_id, ts DESC);
 
 CREATE TABLE audit_log (
     id       BIGSERIAL PRIMARY KEY,
@@ -177,6 +222,7 @@ CREATE TABLE audit_log (
     ip       TEXT,
     ts       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE INDEX idx_audit_log_user_action ON audit_log (user_id, action);
 
 -- ---------------------------------------------------------------
 -- Rule thresholds and detector settings (editable by admins on the dashboard)
@@ -242,13 +288,14 @@ FROM alerts a
 ORDER BY time DESC;
 
 CREATE OR REPLACE VIEW v_readings AS
-SELECT m.ts AS time, m.host_id AS machine, m.cpu, m.mem, m.disk, m.resp_ms,
-       m.error_count, m.net_in, m.net_out
-FROM metrics m
+SELECT m.minute AS time, m.host_id AS machine, m.cpu_avg AS cpu, m.mem_avg AS mem,
+       m.disk_avg AS disk, m.resp_ms_avg AS resp_ms, m.error_count_max AS error_count,
+       m.net_in_avg AS net_in, m.net_out_avg AS net_out
+FROM metrics_minute m
 ORDER BY time DESC;
 
 CREATE OR REPLACE VIEW v_logs AS
-SELECT l.ts AS time, l.host_id AS machine, l.source, l.level, l.message
+SELECT l.ts AS time, l.host_id AS machine, l.source, l.level, l.message, l.repeat_count
 FROM logs l
 ORDER BY time DESC;
 

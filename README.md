@@ -61,13 +61,17 @@ the exact commands for Windows, macOS or Linux, with the key already filled in.
 
 | What | Where |
 | --- | --- |
-| Dashboard (Dashboard, Alerts, Machines, Settings) | port **3000** |
-| Current machine's inventory and live real log lines | dashboard **Live** view |
+| Dashboard (Dashboard, Alerts, Reports, Settings) | port **3000** |
+| Current machine's inventory, live metrics, processes and logs | dashboard **Dashboard** view |
 | API docs with "Try it out" | port **8000**, path `/api/docs` |
 | Live Kafka messages | port **8080** → Topics → `system-logs` / `auth-logs` → Messages |
 | Database tables | port **8081** (Adminer). System PostgreSQL, Server `postgres`, user, password and database from `.env` |
 | Service logs | `docker compose logs -f detector notifier backend` |
 | Agent output | the terminal where the agent runs |
+
+Reports are date-filtered and include severity summaries, resource and event charts, searchable
+tables, and CSV export. Raw metrics are retained for 24 hours, per-minute aggregates for 90 days,
+INFO/DEBUG logs for 24 hours, and WARNING/ERROR/CRITICAL logs for 30 days.
 
 ## 3. Make real anomalies for the demo
 
