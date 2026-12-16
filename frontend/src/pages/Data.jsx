@@ -141,7 +141,7 @@ export default function Data() {
   return (
     <div className="page">
       <div className="toolbar">
-        <h1>Data</h1>
+        <h1>Reports</h1>
         <button className="btn btn-primary" onClick={downloadCsv} disabled={downloading || (active !== "users" && !hostId)}>
           {downloading ? "Preparing…" : "Download CSV"}
         </button>

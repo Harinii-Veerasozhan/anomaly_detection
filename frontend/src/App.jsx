@@ -6,13 +6,9 @@ import { LiveProvider } from "./live.jsx";
 import Layout from "./components/Layout.jsx";
 import Login from "./pages/Login.jsx";
 import Signup from "./pages/Signup.jsx";
-import Live from "./pages/Live.jsx";
+import Dashboard from "./dashboard/Dashboard.jsx";
 import Alerts from "./pages/Alerts.jsx";
-import Warnings from "./pages/Warnings.jsx";
-import AuthActivity from "./pages/AuthActivity.jsx";
-import Remediation from "./pages/Remediation.jsx";
 import Settings from "./pages/Settings.jsx";
-import Profile from "./pages/Profile.jsx";
 import Data from "./pages/Data.jsx";
 
 const TOAST_STYLE = { style: { background: "#ffffff", color: "#0f172a", border: "1px solid #e3e8f0" } };
@@ -39,14 +35,11 @@ export default function App() {
       <Toaster position="top-right" toastOptions={TOAST_STYLE} />
       <Layout>
         <Routes>
-          <Route path="/" element={<Live />} />
+          <Route path="/" element={<Dashboard />} />
           <Route path="/alerts" element={<Alerts />} />
-          <Route path="/data" element={<Data />} />
-          <Route path="/warnings" element={<Warnings />} />
-          <Route path="/logins" element={<AuthActivity />} />
-          <Route path="/response" element={<Remediation />} />
+          <Route path="/reports" element={<Data />} />
+          <Route path="/data" element={<Navigate to="/reports" replace />} />
           <Route path="/settings" element={<Settings />} />
-          <Route path="/profile" element={<Profile />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
       </Layout>
