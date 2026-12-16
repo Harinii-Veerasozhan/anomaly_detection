@@ -1,42 +1,22 @@
 # Monitoring agent
 
-`agent.py` runs on any machine you want to watch. It reads that machine's **real** CPU, memory, disk,
+`agent.py` reads the **real** CPU, memory, disk,
 network, busiest processes, response time, error logs and login attempts, and sends them to the server every 2 seconds.
 
-## 1. Get an API key
+## Automatic setup
 
-Log in to the dashboard as an admin, open **Hosts → Add host**, enter a name (for example `my-laptop`)
-and copy the API key. It is shown only once.
+Run `bash run.sh`. It detects and registers the current machine, creates its agent key,
+and starts the agent automatically. No machine name or key needs to be entered.
 
-## 2. Install
+## Standalone use
 
-Needs Python 3.9 or newer. Only two small packages:
+For standalone runs, install Python 3.9 or newer and the two small packages:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-## 3. Run
-
-**Inside the Codespace** (monitors the Codespace machine itself):
-
-```bash
-python agent/agent.py --server http://localhost:3000 --api-key <KEY> --watch-log logs/backend.log
-```
-
-**On your laptop** (monitors your laptop):
-
-1. In the Codespace **Ports** tab, right-click port **3000** → **Port Visibility** → **Public**.
-2. Copy the forwarded address, e.g. `https://<codespace-name>-3000.app.github.dev`.
-3. Run:
-
-```bash
-# Windows (open PowerShell "Run as Administrator" so login events can be read)
-python agent.py --server https://<codespace-name>-3000.app.github.dev --api-key <KEY>
-
-# Linux (sudo so /var/log/auth.log can be read)
-sudo python3 agent.py --server https://<codespace-name>-3000.app.github.dev --api-key <KEY>
-```
+The agent accepts `--server` and `--api-key` when launched directly.
 
 ## Options
 

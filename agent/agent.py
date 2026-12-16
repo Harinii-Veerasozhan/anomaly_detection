@@ -17,7 +17,7 @@ Usage:
   python agent.py --server http://localhost:3000 --api-key <KEY>
   python agent.py --server https://<codespace>-3000.app.github.dev --api-key <KEY>
 
-Get the API key from the dashboard: Hosts -> Add host (admin only).
+`bash run.sh` registers the detected machine, generates its API key, and starts this agent.
 """
 from __future__ import annotations
 
