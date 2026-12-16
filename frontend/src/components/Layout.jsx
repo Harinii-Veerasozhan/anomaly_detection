@@ -1,22 +1,16 @@
-import React, { useState } from "react";
+import React from "react";
 import { Link, NavLink } from "react-router-dom";
 import toast from "react-hot-toast";
 import { useAuth } from "../auth.jsx";
-import { useLive } from "../live.jsx";
 
-// One slim bar across the top. No side panels.
 const NAV = [
   { to: "/", label: "Dashboard", end: true },
   { to: "/alerts", label: "Alerts" },
   { to: "/reports", label: "Reports" },
-  { to: "/settings", label: "Settings" },
 ];
 
 export default function Layout({ children }) {
   const { user, logout } = useAuth();
-  const { active } = useLive();
-  const [bellOpen, setBellOpen] = useState(false);
-  const openCount = active.filter((alert) => alert.status === "open").length;
   const handleLogout = async () => {
     try {
       await logout();
@@ -37,37 +31,9 @@ export default function Layout({ children }) {
           ))}
         </nav>
         <div className="topbar-right">
-          <div className="bell-wrap">
-            <button
-              className="bell"
-              type="button"
-              aria-label={`Active alerts: ${openCount}`}
-              aria-expanded={bellOpen}
-              onClick={() => setBellOpen((open) => !open)}
-            >
-              🔔
-              {openCount > 0 && <span className="bell-count">{openCount}</span>}
-            </button>
-            {bellOpen && (
-              <div className="bell-menu">
-                <div className="bell-head">Active alerts ({active.length})</div>
-                {active.length === 0
-                  ? <div className="bell-empty">No active alerts.</div>
-                  : active.slice(0, 5).map((alert) => (
-                    <Link
-                      key={alert.id}
-                      to="/alerts"
-                      className="bell-item"
-                      onClick={() => setBellOpen(false)}
-                    >
-                      <b>{alert.severity}</b>
-                      <span className="bell-text">{alert.hostname || alert.host_id}: {alert.anomaly_type}</span>
-                    </Link>
-                  ))}
-                <Link to="/alerts" className="bell-all" onClick={() => setBellOpen(false)}>View all alerts</Link>
-              </div>
-            )}
-          </div>
+          <Link to="/settings" className="settings-link" aria-label="Settings" title="Settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm9 4.7v-2.4l-2.2-.7a7.1 7.1 0 0 0-.7-1.6l1.1-2-1.7-1.7-2 1.1a7.1 7.1 0 0 0-1.6-.7L13.2 3h-2.4l-.7 2.2a7.1 7.1 0 0 0-1.6.7l-2-1.1-1.7 1.7 1.1 2a7.1 7.1 0 0 0-.7 1.6L3 10.8v2.4l2.2.7a7.1 7.1 0 0 0 .7 1.6l-1.1 2 1.7 1.7 2-1.1a7.1 7.1 0 0 0 1.6.7l.7 2.2h2.4l.7-2.2a7.1 7.1 0 0 0 1.6-.7l2 1.1 1.7-1.7-1.1-2a7.1 7.1 0 0 0 .7-1.6L21 13.2Z" /></svg>
+          </Link>
           <span className="user-chip"><b>{user.name}</b></span>
           <button className="btn btn-ghost btn-small" onClick={handleLogout}>Log out</button>
         </div>

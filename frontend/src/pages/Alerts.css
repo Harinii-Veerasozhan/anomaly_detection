@@ -1,0 +1,35 @@
+.alerts-page { max-width: 1120px; margin: 0 auto; }
+.alerts-header { margin-bottom: 16px; }
+.alerts-header h1 { margin: 0; }
+.alerts-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.alerts-stat, .alerts-card {
+  min-width: 0; background: #fff; border: 1px solid #e8edf4; border-radius: 14px;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, .045);
+}
+.alerts-stat { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; }
+.alerts-stat span { color: #64748b; font-size: 13px; font-weight: 600; }
+.alerts-stat strong { color: #0f172a; font-size: 23px; font-variant-numeric: tabular-nums; }
+.alerts-filters { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.alerts-chip-group { display: flex; gap: 6px; flex-wrap: wrap; }
+.alerts-chip-group button { border: 1px solid #e3e8f0; border-radius: 999px; background: #fff; color: #475569; padding: 7px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+.alerts-chip-group button.selected { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; font-weight: 650; }
+.alerts-list { display: grid; gap: 12px; }
+.alerts-card { padding: 16px; }
+.alert-card-title { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.alert-card-title h2 { flex: 1; min-width: 100px; color: #0f172a; font-size: 15px; font-weight: 650; letter-spacing: 0; text-transform: none; }
+.alert-machine { display: flex; gap: 8px; align-items: baseline; margin-top: 12px; color: #64748b; font-size: 12px; }
+.alert-machine strong { color: #334155; font-weight: 600; overflow-wrap: anywhere; }
+.alert-explanation { margin: 10px 0; color: #334155; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.alert-card-meta { display: flex; gap: 22px; flex-wrap: wrap; color: #475569; font-size: 12px; }
+.alert-card-meta span { display: flex; gap: 6px; flex-wrap: wrap; }
+.alert-card-meta b { color: #64748b; font-weight: 600; }
+.alert-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.alerts-load-more { display: block; min-width: 150px; margin: 16px auto 0; }
+
+@media (max-width: 600px) {
+  .alerts-stats { gap: 8px; }
+  .alerts-stat { align-items: flex-start; flex-direction: column-reverse; gap: 5px; padding: 11px; }
+  .alerts-stat strong { font-size: 20px; }
+  .alerts-card { padding: 13px; }
+  .alert-card-meta { flex-direction: column; gap: 6px; }
+}

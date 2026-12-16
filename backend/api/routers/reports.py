@@ -134,9 +134,10 @@ def report_summary(
                   count(*) FILTER (WHERE severity = 'LOW') AS low
            FROM anomalies WHERE ts >= %s AND ts < %s""", (start, end))
     alerts = db.query_one(
-        """SELECT count(*) FILTER (WHERE status = 'resolved') AS resolved,
+        """SELECT count(*) AS total,
+                  count(*) FILTER (WHERE status = 'resolved') AS resolved,
                   count(*) FILTER (WHERE status <> 'resolved') AS open
-           FROM alerts WHERE last_seen >= %s AND last_seen < %s""", (start, end))
+           FROM alerts WHERE first_seen >= %s AND first_seen < %s""", (start, end))
     resources = db.query_one(
         """SELECT avg(cpu_avg) AS cpu_avg, max(cpu_max) AS cpu_peak,
                   avg(mem_avg) AS mem_avg, max(mem_max) AS mem_peak
@@ -171,6 +172,27 @@ def report_charts(
     user: dict = Depends(get_current_user),
 ):
     start, end = _date_range(from_, to_)
+    activity = db.query(
+        """SELECT days.time, coalesce(a.alerts, 0) AS alerts,
+                  coalesce(n.anomalies, 0) AS anomalies
+           FROM (
+               SELECT date_trunc('day', first_seen) AS time
+               FROM alerts WHERE first_seen >= %s AND first_seen < %s
+               UNION
+               SELECT date_trunc('day', ts) AS time
+               FROM anomalies WHERE ts >= %s AND ts < %s
+           ) days
+           LEFT JOIN (
+               SELECT date_trunc('day', first_seen) AS time, count(*) AS alerts
+               FROM alerts WHERE first_seen >= %s AND first_seen < %s GROUP BY 1
+           ) a USING (time)
+           LEFT JOIN (
+               SELECT date_trunc('day', ts) AS time, count(*) AS anomalies
+               FROM anomalies WHERE ts >= %s AND ts < %s GROUP BY 1
+           ) n USING (time)
+           ORDER BY days.time""",
+        (start, end, start, end, start, end, start, end),
+    )
     resources = db.query(
         """SELECT date_trunc('hour', minute) AS time, avg(cpu_avg) AS cpu_avg, avg(mem_avg) AS mem_avg
            FROM metrics_minute WHERE minute >= %s AND minute < %s
@@ -191,7 +213,7 @@ def report_charts(
                   count(*) FILTER (WHERE success) AS success,
                   count(*) FILTER (WHERE NOT success) AS failed
            FROM auth_events WHERE ts >= %s AND ts < %s GROUP BY 1 ORDER BY 1""", (start, end))
-    return {"resources": resources, "anomalies": anomalies, "logs": logs, "logins": logins}
+    return {"activity": activity, "resources": resources, "anomalies": anomalies, "logs": logs, "logins": logins}
 
 
 def _csv_response(table: str, spec: dict, sql: str, params: list) -> StreamingResponse:

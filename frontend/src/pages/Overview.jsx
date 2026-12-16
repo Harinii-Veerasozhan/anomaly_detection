@@ -56,7 +56,7 @@ export default function Overview() {
 
         <Card title="Hosts" actions={<Link to="/hosts">Manage</Link>}>
           {!hosts.data ? <Empty>Loading…</Empty> : hosts.data.filter((h) => h.host_id !== "dashboard").length === 0 ? (
-            <Empty>No machines yet. An admin adds one on the Hosts page, then runs the agent on it.</Empty>
+            <Empty>No machine data yet. Start the project with bash run.sh to detect this machine automatically.</Empty>
           ) : (
             <table className="table">
               <thead><tr><th>Host</th><th>Status</th><th>CPU</th><th>Mem</th><th>Disk</th><th>Alerts</th></tr></thead>

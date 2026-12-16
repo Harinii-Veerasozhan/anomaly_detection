@@ -81,23 +81,32 @@ def health():
 @app.get("/api/system", tags=["system"])
 def system(user: dict = Depends(get_current_user)):
     """Return state for the primary monitored host, or the latest active host."""
-    params = [config.OFFLINE_AFTER_SECONDS]
     if config.PRIMARY_HOST:
-        host_filter = "host_id = %s"
-        params.append(config.PRIMARY_HOST)
-    else:
-        host_filter = (
-            "host_id = (SELECT host_id FROM hosts "
-            "WHERE host_id <> 'dashboard' AND last_seen IS NOT NULL "
-            "ORDER BY last_seen DESC LIMIT 1)"
+        row = db.query_one(
+            """SELECT host_id, hostname, os,
+                      COALESCE(last_seen >= now() - make_interval(secs => %s), FALSE) AS online,
+                      last_seen, baseline_ready, baseline_samples, inventory, inventory_at
+               FROM hosts
+               WHERE host_id = %s
+                 AND last_seen >= now() - interval '60 seconds'
+                 AND host_id <> 'dashboard'""",
+            (config.OFFLINE_AFTER_SECONDS, config.PRIMARY_HOST),
         )
-    row = db.query_one(
-        f"""SELECT host_id, hostname, os,
-                   COALESCE(last_seen >= now() - make_interval(secs => %s), FALSE) AS online,
-                   last_seen, baseline_ready, baseline_samples, inventory, inventory_at
-            FROM hosts WHERE {host_filter}""",
-        params,
-    )
+    else:
+        row = None
+    if row is None:
+        row = db.query_one(
+            """SELECT host_id, hostname, os,
+                      COALESCE(last_seen >= now() - make_interval(secs => %s), FALSE) AS online,
+                      last_seen, baseline_ready, baseline_samples, inventory, inventory_at
+               FROM hosts
+               WHERE host_id <> 'dashboard'
+               AND last_seen IS NOT NULL
+               AND (%s IS NULL OR host_id <> %s)
+               ORDER BY last_seen DESC
+               LIMIT 1""",
+            (config.OFFLINE_AFTER_SECONDS, config.PRIMARY_HOST or None, config.PRIMARY_HOST),
+        )
     if row is None:
         return {
             "host_id": config.PRIMARY_HOST or None,

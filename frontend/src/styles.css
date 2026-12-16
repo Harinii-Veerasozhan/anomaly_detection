@@ -61,6 +61,9 @@ code { background: #f1f5f9; border: 1px solid var(--border); padding: 1px 6px; b
 .live-pill { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; }
 .user-chip { font-size: 13px; color: var(--muted); white-space: nowrap; }
 .user-chip b { color: var(--text); font-weight: 600; }
+.settings-link { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--muted); }
+.settings-link:hover { color: var(--text); background: var(--panel-2); text-decoration: none; }
+.settings-link svg { width: 17px; height: 17px; fill: currentColor; }
 
 .alert-bar { display: block; padding: 9px 22px; color: #fff; font-weight: 600; font-size: 14px; animation: pulse 2s infinite; }
 .alert-bar:hover { text-decoration: none; filter: brightness(1.08); }
@@ -292,12 +295,18 @@ label.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 4
 }
 @media (max-width: 760px) {
   .content { padding: 14px 12px 28px; }
-  .topbar { height: auto; min-height: 60px; padding: 8px 12px; gap: 8px; flex-wrap: wrap; }
-  .brand { font-size: 14px; }
-  .topnav { order: 3; flex-basis: 100%; }
-  .topnav a { padding: 7px 9px; font-size: 12px; }
-  .topbar-right { margin-left: auto; gap: 8px; }
-  .user-chip { display: none; }
+  .topbar { height: 54px; min-height: 54px; padding: 0 10px; gap: 8px; flex-wrap: nowrap; }
+  .brand { gap: 0; font-size: 0; }
+  .brand-dot { flex-shrink: 0; }
+  .topnav { order: initial; flex: 1 1 0; flex-basis: 0; min-width: 0; gap: 2px; }
+  .topnav a { padding: 7px 8px; font-size: 12px; }
+  .topbar-right { margin-left: 0; flex-shrink: 0; gap: 5px; }
+  .user-chip { display: block; max-width: 74px; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+  .topbar-right .btn-small { margin: 0; padding: 5px 7px; font-size: 11px; }
+  .auth-page { padding: 12px; }
+  .auth-card { max-width: none; padding: 22px 18px; border-radius: 14px; }
+  .auth-card input:not([type="checkbox"]) { min-height: 48px; }
+  .auth-card .btn { min-height: 48px; }
   .dashboard-header { grid-template-columns: minmax(0, 1fr); padding: 16px; }
   .dashboard-header-status { justify-content: flex-start; }
   .learning-chip { grid-column: 1; }

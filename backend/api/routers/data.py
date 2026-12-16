@@ -203,6 +203,7 @@ def anomalies(severity: str | None = None, host_id: str | None = None,
 @router.get("/alerts")
 def alerts(status: str = "active", severity: str | None = None, host_id: str | None = None,
            predicted: bool | None = None, limit: int = Query(200, ge=1, le=1000),
+           offset: int = Query(0, ge=0),
            user: dict = Depends(get_current_user)):
     where, params = [], []
     if status == "active":
@@ -220,9 +221,23 @@ def alerts(status: str = "active", severity: str | None = None, host_id: str | N
         where.append("a.predicted = %s")
         params.append(predicted)
     params.append(limit)
+    params.append(offset)
     sql = f"SELECT {ALERT_COLS} FROM {ALERT_FROM} WHERE {' AND '.join(where) or 'TRUE'} " \
-          "ORDER BY (a.status = 'open') DESC, a.last_seen DESC LIMIT %s"
+          "ORDER BY (a.status = 'open') DESC, a.last_seen DESC LIMIT %s OFFSET %s"
     return db.query(sql, params)
+
+
+@router.get("/alerts/summary")
+def alert_summary(user: dict = Depends(get_current_user)):
+    return db.query_one(
+        """SELECT count(*) FILTER (WHERE status = 'open') AS open,
+                  count(*) FILTER (WHERE status = 'acknowledged') AS acknowledged,
+                  count(*) FILTER (
+                      WHERE status = 'resolved'
+                        AND resolved_at >= date_trunc('day', now())
+                  ) AS resolved_today
+           FROM alerts"""
+    )
 
 
 @router.post("/alerts/{alert_id}/ack")

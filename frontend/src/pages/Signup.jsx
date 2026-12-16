@@ -2,6 +2,10 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api.js";
 
+const SERVER_UNREACHABLE = "Cannot reach the server — start it with bash run.sh";
+const isNetworkError = (error) => error instanceof TypeError
+  || /failed to fetch|networkerror|load failed/i.test(error?.message || "");
+
 export default function Signup() {
   const [form, setForm] = useState({ name: "", email: "", phone: "", password: "", sms_enabled: false });
   const [error, setError] = useState("");
@@ -25,7 +29,7 @@ export default function Signup() {
       const res = await api("/auth/signup", { method: "POST", body: { ...form, phone: form.phone || null } });
       setDone(res.message);
     } catch (err) {
-      setError(err.message);
+      setError(isNetworkError(err) ? SERVER_UNREACHABLE : err.message);
     } finally {
       setBusy(false);
     }

@@ -243,6 +243,28 @@ MIGRATIONS = [
        FROM notifications_log n
        LEFT JOIN alerts a ON a.id = n.alert_id
        ORDER BY time DESC""",
+    "CREATE SCHEMA IF NOT EXISTS app",
+    """CREATE OR REPLACE VIEW app.users AS
+       SELECT u.name, u.email,
+              COALESCE(u.last_seen >= now() - interval '5 minutes', FALSE) AS online,
+              u.last_login, u.last_seen,
+              (SELECT count(*) FROM audit_log a
+               WHERE a.user_id = u.id AND a.action = 'login') AS logins,
+              u.created_at
+       FROM users u""",
+    """CREATE OR REPLACE VIEW app.logins AS
+       SELECT e.ts AS time, e.username AS user_email, e.source_ip AS ip,
+              CASE WHEN e.success THEN 'success' ELSE 'failed' END AS result,
+              e.host_id AS machine, e.source
+       FROM auth_events e""",
+    """CREATE OR REPLACE VIEW app.logs AS
+       SELECT l.ts AS time, l.host_id AS machine, l.source, l.level, l.message,
+              l.repeat_count AS repeats
+       FROM logs l""",
+    """CREATE OR REPLACE VIEW app.alerts AS
+       SELECT a.first_seen AS time, a.host_id AS machine, a.anomaly_type AS problem,
+              a.severity, a.status, a.explanation, a.resolved_at
+       FROM alerts a""",
 ]
 
 

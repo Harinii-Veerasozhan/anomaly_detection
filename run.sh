@@ -28,7 +28,7 @@ if [[ -n "${CODESPACE_NAME:-}" ]]; then
   HOST_ID=codespace
 else
   HOST_ID=$(hostname 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//' | cut -c1-40)
-  if [[ ${#HOST_ID} -lt 3 ]]; then
+  if [[ -z "$HOST_ID" ]]; then
     HOST_ID=this-machine
   fi
 fi
@@ -49,10 +49,12 @@ fi
 if ! grep -q '^ADMIN_PASSWORD=' .env; then printf 'ADMIN_PASSWORD=admin\n' >> .env; fi
 if ! grep -q '^ADMIN_NAME=' .env; then printf 'ADMIN_NAME=Administrator\n' >> .env; fi
 if ! grep -q '^ADMIN_PHONE=' .env; then printf 'ADMIN_PHONE=\n' >> .env; fi
-# Keep the host selected by this launcher available to the backend without
-# exposing or printing any other .env values.
-sed -i '/^PRIMARY_HOST=/d' .env
-printf 'PRIMARY_HOST=%s\n' "$HOST_ID" >> .env
+# Keep the automatically detected host available to the backend.
+if grep -q '^PRIMARY_HOST=' .env; then
+  sed -i "s/^PRIMARY_HOST=.*/PRIMARY_HOST=$HOST_ID/" .env
+else
+  printf 'PRIMARY_HOST=%s\n' "$HOST_ID" >> .env
+fi
 set -a; . ./.env; set +a
 
 # ---------- 2. Python packages for the Docker images ----------
@@ -113,7 +115,10 @@ sleep 3
 
 # ---------- 6. make the dashboard reachable from other devices (Codespaces) ----------
 if [ -n "${CODESPACE_NAME:-}" ]; then
-  gh codespace ports visibility 8000:public 3000:public -c "$CODESPACE_NAME" >/dev/null 2>&1 || true
+  for attempt in 1 2 3; do
+    gh codespace ports visibility 8000:public 3000:public -c "$CODESPACE_NAME" >/dev/null 2>&1 && break
+    sleep 2
+  done
   base="https://${CODESPACE_NAME}-PORT.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}"
   url() { echo "${base/PORT/$1}"; }
 else
@@ -134,8 +139,10 @@ $(if [[ "$ADMIN_MSG" == *"already exists"* ]]; then
     echo "      login: ${ADMIN_EMAIL}   password: ${ADMIN_PASSWORD}   (change it in My Profile)"
   fi)
 
-  Database (Adminer) $(url 8081)/?pgsql=postgres&username=${POSTGRES_USER}&db=${POSTGRES_DB}&ns=public
+  Database (Adminer) $(url 8081)/?pgsql=postgres&username=${POSTGRES_USER}&db=${POSTGRES_DB}&ns=app
       password: ${POSTGRES_PASSWORD}
+
+  Check from a phone: $(url 8000)/api/health must show {"status":"ok"}
 
   Kafka UI ......... $(url 8080)
   API docs ......... $(url 8000)/api/docs

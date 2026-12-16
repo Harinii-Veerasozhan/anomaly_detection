@@ -1,28 +1,51 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import { api } from "../api.js";
 import { useLive } from "../live.jsx";
-import { Card, Empty, ErrorNote, SeverityBadge, StatusBadge } from "../components/ui.jsx";
+import { Empty, ErrorNote, SeverityBadge, StatusBadge } from "../components/ui.jsx";
 import { fmtDateTime, usePoll } from "../util.js";
+import "./Alerts.css";
+
+const PAGE_SIZE = 20;
 
 export default function Alerts() {
   const { version, bump } = useLive();
   const [status, setStatus] = useState("active");
   const [severity, setSeverity] = useState("");
-  const [view, setView] = useState("alerts");
+  const [items, setItems] = useState([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const summary = usePoll(() => api("/alerts/summary"), 15000, [version]);
   const system = usePoll(() => api("/system"), 60000);
   const hostId = system.data?.host_id;
 
-  const alerts = usePoll(
-    () => hostId
-      ? api(`/alerts?status=${status}${severity ? `&severity=${severity}` : ""}&host_id=${encodeURIComponent(hostId)}&limit=300`)
-      : Promise.resolve([]),
-    15000, [version, status, severity, hostId]);
-  const anomalies = usePoll(
-    () => (view === "anomalies" && hostId
-      ? api(`/anomalies?host_id=${encodeURIComponent(hostId)}&limit=300${severity ? `&severity=${severity}` : ""}`)
-      : Promise.resolve(null)),
-    15000, [version, view, severity, hostId]);
+  const loadPage = useCallback(async (offset, append) => {
+    setLoading(true);
+    setError("");
+    const params = new URLSearchParams({ status, limit: String(PAGE_SIZE), offset: String(offset) });
+    if (severity) params.set("severity", severity);
+    try {
+      const rows = await api(`/alerts?${params}`);
+      setItems((current) => {
+        if (!append) return rows;
+        const byId = new Map(current.map((alert) => [alert.id, alert]));
+        rows.forEach((alert) => byId.set(alert.id, alert));
+        return [...byId.values()];
+      });
+      setHasMore(rows.length === PAGE_SIZE);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [status, severity]);
+
+  useEffect(() => {
+    setItems([]);
+    setHasMore(false);
+    loadPage(0, false);
+  }, [loadPage, version]);
 
   const act = async (id, action) => {
     try {
@@ -35,87 +58,63 @@ export default function Alerts() {
   };
 
   return (
-    <div className="page">
-      <div className="toolbar">
-        <h1>Alerts</h1>
-      </div>
-      <div className="toolbar">
-        <div className="tabs">
-          <button className={view === "alerts" ? "tab active" : "tab"} onClick={() => setView("alerts")}>Alerts</button>
-          <button className={view === "anomalies" ? "tab active" : "tab"} onClick={() => setView("anomalies")}>Every detection</button>
-        </div>
-        {view === "alerts" && (
-          <select value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="active">Open + acknowledged</option>
-            <option value="open">Open only</option>
-            <option value="acknowledged">Acknowledged</option>
-            <option value="resolved">Resolved</option>
-            <option value="all">All</option>
-          </select>
-        )}
-        <select value={severity} onChange={(e) => setSeverity(e.target.value)}>
-          <option value="">All severities</option>
-          <option value="HIGH">HIGH</option>
-          <option value="MEDIUM">MEDIUM</option>
-          <option value="LOW">LOW</option>
-        </select>
-      </div>
+    <div className="alerts-page">
+      <header className="alerts-header"><h1>Alerts</h1></header>
 
-      {view === "alerts" ? (
-        <Card>
-          <ErrorNote error={system.error || alerts.error} />
-          {!alerts.data ? <Empty>Loading…</Empty> : alerts.data.length === 0 ? <Empty>No alerts match this filter.</Empty> : (
-            <table className="table">
-              <thead>
-                <tr><th>Severity</th><th>Problem</th><th>Explanation</th><th>First / last seen</th>
-                  <th>Repeats</th><th>Status</th><th>SMS</th><th>Action</th></tr>
-              </thead>
-              <tbody>
-                {alerts.data.map((a) => (
-                  <tr key={a.id} className={a.status === "open" ? `row-${a.severity.toLowerCase()}` : ""}>
-                    <td><SeverityBadge severity={a.severity} predicted={a.predicted} /></td>
-                    <td>{a.anomaly_type}</td>
-                    <td className="explain">{a.explanation}{a.remediated && <div className="tiny muted">Simulated remediation recorded</div>}</td>
-                    <td className="nowrap">{fmtDateTime(a.first_seen)}<br /><span className="muted">{fmtDateTime(a.last_seen)}</span></td>
-                    <td>{a.repeat_count}</td>
-                    <td>
-                      <StatusBadge status={a.status} />
-                      {a.ack_by_name && <div className="tiny muted">by {a.resolved_by_name || a.ack_by_name}</div>}
-                    </td>
-                    <td>{a.sms_sent ? "sent" : "-"}</td>
-                    <td className="nowrap">
-                      {a.status === "open" && <button className="btn btn-small" onClick={() => act(a.id, "ack")}>Acknowledge</button>}
-                      {a.status !== "resolved" && <button className="btn btn-small btn-primary" onClick={() => act(a.id, "resolve")}>Resolve</button>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Card>
-      ) : (
-        <Card title="Every detection (each reading that was flagged)">
-          <ErrorNote error={system.error || anomalies.error} />
-          {!anomalies.data ? <Empty>Loading…</Empty> : anomalies.data.length === 0 ? <Empty>No detections yet.</Empty> : (
-            <table className="table">
-              <thead><tr><th>Time</th><th>Severity</th><th>Source</th><th>ML</th><th>Rule</th><th>Top feature</th><th>z</th><th>Explanation</th></tr></thead>
-              <tbody>
-                {anomalies.data.map((a) => (
-                  <tr key={a.id}>
-                    <td className="nowrap">{fmtDateTime(a.ts)}</td>
-                    <td><SeverityBadge severity={a.severity} predicted={a.predicted} /></td>
-                    <td>{a.log_type}</td>
-                    <td>{a.ml_flag ? "yes" : "-"}</td>
-                    <td>{a.rule_flag ? "yes" : "-"}</td>
-                    <td>{a.top_feature || "-"}</td>
-                    <td>{a.z_score != null ? Number(a.z_score).toFixed(1) : "-"}</td>
-                    <td className="explain">{a.explanation}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Card>
+      <section className="alerts-stats" aria-label="Alert summary">
+        <article className="alerts-stat"><span>Open</span><strong>{summary.data?.open ?? "—"}</strong></article>
+        <article className="alerts-stat"><span>Acknowledged</span><strong>{summary.data?.acknowledged ?? "—"}</strong></article>
+        <article className="alerts-stat"><span>Resolved today</span><strong>{summary.data?.resolved_today ?? "—"}</strong></article>
+      </section>
+
+      <section className="alerts-filters" aria-label="Filter alerts">
+        <div className="alerts-chip-group" aria-label="Severity">
+          {[["", "All"], ["HIGH", "High"], ["MEDIUM", "Medium"], ["LOW", "Low"]].map(([value, label]) => (
+            <button key={label} type="button" className={severity === value ? "selected" : ""}
+              aria-pressed={severity === value} onClick={() => setSeverity(value)}>{label}</button>
+          ))}
+        </div>
+        <div className="alerts-chip-group" aria-label="Status">
+          {[["active", "Open"], ["resolved", "Resolved"]].map(([value, label]) => (
+            <button key={value} type="button" className={status === value ? "selected" : ""}
+              aria-pressed={status === value} onClick={() => setStatus(value)}>{label}</button>
+          ))}
+        </div>
+      </section>
+
+      <ErrorNote error={system.error || summary.error || error} />
+      {loading && items.length === 0 && <div className="alerts-card"><Empty>Loading alerts…</Empty></div>}
+      {!loading && items.length === 0 && !error && (
+        <div className="alerts-card"><Empty>No alerts match these filters.</Empty></div>
+      )}
+      <div className="alerts-list">
+        {items.map((alert) => (
+          <article className="alerts-card" key={alert.id}>
+            <div className="alert-card-title">
+              <SeverityBadge severity={alert.severity} predicted={alert.predicted} />
+              <h2>{alert.anomaly_type}</h2>
+              <StatusBadge status={alert.status} />
+            </div>
+            <div className="alert-machine"><span>Machine</span><strong>{alert.hostname || alert.host_id}</strong></div>
+            <p className="alert-explanation">{alert.explanation}</p>
+            <div className="alert-card-meta">
+              <span><b>First seen</b>{fmtDateTime(alert.first_seen)}</span>
+              <span><b>Last seen</b>{fmtDateTime(alert.last_seen)}</span>
+              <span><b>Repeats</b>{alert.repeat_count}</span>
+            </div>
+            {alert.status !== "resolved" && (
+              <div className="alert-actions">
+                {alert.status === "open" && <button className="btn" onClick={() => act(alert.id, "ack")}>Acknowledge</button>}
+                <button className="btn btn-primary" onClick={() => act(alert.id, "resolve")}>Resolve</button>
+              </div>
+            )}
+          </article>
+        ))}
+      </div>
+      {hasMore && (
+        <button className="btn alerts-load-more" disabled={loading} onClick={() => loadPage(items.length, true)}>
+          {loading ? "Loading…" : "Load more"}
+        </button>
       )}
     </div>
   );

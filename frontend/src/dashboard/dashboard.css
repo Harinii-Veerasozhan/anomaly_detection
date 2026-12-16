@@ -140,6 +140,9 @@
 }
 @media (max-width: 760px) {
   .db-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .db-row-half { grid-template-columns: 1fr; }
+  .db-row, .db-row-main, .db-row-half, .db-row-three { grid-template-columns: minmax(0, 1fr); }
   .db-head { flex-direction: column; align-items: flex-start; }
+  .db-log-table { overflow-x: auto; overflow-y: auto; }
+  .db-log-table table { min-width: 480px; }
+  .db-log-table th:nth-child(2), .db-log-table td:nth-child(2) { display: none; }
 }

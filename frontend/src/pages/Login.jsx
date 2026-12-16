@@ -3,18 +3,26 @@ import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import { useAuth } from "../auth.jsx";
 
+const SERVER_UNREACHABLE = "Cannot reach the server — start it with bash run.sh";
+const isNetworkError = (error) => error instanceof TypeError
+  || /failed to fetch|networkerror|load failed/i.test(error?.message || "");
+
 export default function Login() {
   const { login } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [signupConfig, setSignupConfig] = useState({ loading: true, allowed: false, error: "" });
+  const [signupConfig, setSignupConfig] = useState({ loading: true, allowed: true, error: "" });
 
   useEffect(() => {
     api("/auth/config")
-      .then((config) => setSignupConfig({ loading: false, allowed: config.allow_signup, error: "" }))
-      .catch((err) => setSignupConfig({ loading: false, allowed: false, error: err.message }));
+      .then((config) => setSignupConfig({ loading: false, allowed: config.allow_signup !== false, error: "" }))
+      .catch((err) => setSignupConfig({
+        loading: false,
+        allowed: true,
+        error: isNetworkError(err) ? SERVER_UNREACHABLE : `Sign-up settings could not be loaded: ${err.message}`,
+      }));
   }, []);
 
   const submit = async (e) => {
@@ -24,7 +32,7 @@ export default function Login() {
     try {
       await login(email.trim(), password);
     } catch (err) {
-      setError(err.message);
+      setError(isNetworkError(err) ? SERVER_UNREACHABLE : err.message);
     } finally {
       setBusy(false);
     }
@@ -40,7 +48,7 @@ export default function Login() {
         {error && <div className="error-note">{error}</div>}
         <button className="btn btn-primary wide" disabled={busy}>{busy ? "Logging in…" : "Log in"}</button>
         {signupConfig.allowed && <p className="muted small">No account? <Link to="/signup">Sign up</Link>.</p>}
-        {signupConfig.error && <p className="muted small">Sign-up settings could not be loaded: {signupConfig.error}</p>}
+        {signupConfig.error && signupConfig.error !== error && <div className="error-note">{signupConfig.error}</div>}
         <p className="muted tiny">Every login attempt here is monitored. Repeated wrong passwords raise an alert.</p>
       </form>
     </div>
